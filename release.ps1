@@ -59,7 +59,8 @@ Write-Host 'Construction full.7z...'
 & $sz a -t7z $full "$name\" @ex -mx=5 -bsp1 -bso0
 if ($LASTEXITCODE -ne 0) { throw "Construction de full.7z echouee (exit $LASTEXITCODE)." }
 Write-Host 'Construction update.7z...'
-& $sz a -t7z $update "$name\" @ex "-x!$name\Resources" "-x!$name\tools" -mx=5 -bsp0 -bso0
+# config.ini du depot = reglages par defaut : jamais dans une mise a jour, il ecraserait ceux du joueur.
+& $sz a -t7z $update "$name\" @ex "-x!$name\Resources" "-x!$name\tools" "-x!$name\config.ini" -mx=5 -bsp0 -bso0
 if ($LASTEXITCODE -ne 0) { throw "Construction de update.7z echouee (exit $LASTEXITCODE)." }
 # Les sprites optimises sont des ressources runtime et doivent aussi atteindre
 # les installations existantes. Les masters restent reserves au depot Git.
