@@ -672,4 +672,42 @@ public class ApiExposeSignalsTests
         Assert.Equal(SystemWheel, SurfaceVisual.Dmd(gameScope: false, null, null, null, SystemWheel));
         Assert.Null(SurfaceVisual.Dmd(false, null, null, null, null));
     }
+
+    private const string RomMarquee = @"E:\RetroBatomsbneo\images9xx-marquee.png";
+    private const string RomWheel = @"E:\RetroBatomsbneo\images9xx-wheel.png";
+
+    [Fact]
+    public void On_the_dmd_a_game_without_own_visual_shows_its_scraped_marquee_not_its_system()
+        => Assert.Equal(RomMarquee, SurfaceVisual.Dmd(true, SystemDmd, SystemDmd, SystemDmd, SystemWheel, new GameAssetVisuals(RomMarquee, RomWheel, null)));
+
+    [Fact]
+    public void On_the_dmd_the_wheel_comes_after_the_scraped_marquee_and_before_the_system()
+    {
+        Assert.Equal(RomWheel, SurfaceVisual.Dmd(true, null, null, SystemDmd, SystemWheel, new GameAssetVisuals(null, RomWheel, null)));
+    }
+
+    [Fact]
+    public void On_the_dmd_an_own_generated_visual_stays_first()
+        => Assert.Equal(GameDmd, SurfaceVisual.Dmd(true, null, null, GameDmd, GameWheel, new GameAssetVisuals(RomMarquee, RomWheel, null)));
+
+    [Fact]
+    public void On_the_dmd_a_system_entry_ignores_the_assets()
+        => Assert.Equal(SystemDmd, SurfaceVisual.Dmd(false, null, null, SystemDmd, SystemWheel, new GameAssetVisuals(RomMarquee, RomWheel, null)));
+
+    [Fact]
+    public void On_the_dmd_without_assets_the_order_is_unchanged()
+    {
+        Assert.Equal(GameWheel, SurfaceVisual.Dmd(true, null, null, SystemDmd, GameWheel, GameAssetVisuals.None));
+        Assert.Equal(SystemDmd, SurfaceVisual.Dmd(true, null, null, SystemDmd, null, default));
+    }
+
+    [Fact]
+    public void On_the_marquee_the_scraped_asset_beats_the_system_fallback()
+    {
+        Assert.Equal(RomMarquee, SurfaceVisual.Marquee(true, null, SystemMarquee, null, new GameAssetVisuals(RomMarquee, RomWheel, null)));
+        Assert.Equal(GameMarquee, SurfaceVisual.Marquee(true, GameMarquee, SystemMarquee, null, new GameAssetVisuals(RomMarquee, null, null)));
+        Assert.Equal(GameWheel, SurfaceVisual.Marquee(true, null, SystemMarquee, GameWheel, new GameAssetVisuals(null, RomWheel, null)));
+        Assert.Equal(RomWheel, SurfaceVisual.Marquee(true, null, SystemMarquee, null, new GameAssetVisuals(null, RomWheel, null)));
+        Assert.Equal(SystemMarquee, SurfaceVisual.Marquee(false, null, SystemMarquee, null, new GameAssetVisuals(RomMarquee, null, null)));
+    }
 }

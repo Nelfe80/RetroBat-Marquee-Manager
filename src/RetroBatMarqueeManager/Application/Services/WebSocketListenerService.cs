@@ -1031,10 +1031,14 @@ public sealed class WebSocketListenerService : BackgroundService
 
         // the per-system priority chain decides the marquee source; the stream's
         // own priority (marquee > generated > logo) stays the last resort
+        // what the GAME owns in the Assets table, read from the payload itself: _lastMarqueeKinds
+        // mixes the legacy block and the table under the same keys
+        var ownAssets = systemScope ? GameAssetVisuals.None : ReadGameAssets(payload);
         var chained = _compositionChains.Resolve("marquee", resolveMeta, systemScope, SnapshotKind);
         var marquee = chained
                       ?? SurfaceVisual.Marquee(!systemScope,
-                          MediaPath(media, "Marquee"), MediaPath(media, "GeneratedMarquee"), MediaPath(media, "Logo"));
+                          MediaPath(media, "Marquee"), MediaPath(media, "GeneratedMarquee"), MediaPath(media, "Logo"),
+                          ownAssets);
         // may be null: a creation, a gabarit or the surface's own composition can still
         // carry this entry, so they are resolved BEFORE deciding to clear
         {
@@ -1127,7 +1131,7 @@ public sealed class WebSocketListenerService : BackgroundService
         // own logo rather than its system's DMD, and a system without any DMD visual shows
         // its logo rather than staying on the system the user just left.
         var dmdPath = chainedDmd
-                      ?? SurfaceVisual.Dmd(!systemScope, FirstAnimation(dmd), stillDmdPath, generatedDmdPath, MediaPath(media, "Logo"));
+                      ?? SurfaceVisual.Dmd(!systemScope, FirstAnimation(dmd), stillDmdPath, generatedDmdPath, MediaPath(media, "Logo"), ownAssets);
         // Keep the generated game DMD behind text even when an animation is preferred while idle.
         if (dmdPath != null)
         {
@@ -2637,6 +2641,27 @@ public sealed class WebSocketListenerService : BackgroundService
                 if (path != null) kinds[prefix + asset.Name] = path;
             }
         }
+    }
+
+    /// <summary>The marquee, wheel and logo the GAME owns in the payload's <c>Assets</c> table
+    /// (empty for an APIExpose without that table).</summary>
+    private GameAssetVisuals ReadGameAssets(JsonElement payload)
+    {
+        var table = Child(payload, "Assets", "assets");
+        if (table.ValueKind != JsonValueKind.Object) return GameAssetVisuals.None;
+        string? Get(string kind)
+        {
+            foreach (var asset in table.EnumerateObject())
+            {
+                if (!asset.Name.Equals(kind, StringComparison.OrdinalIgnoreCase)) continue;
+                var node = asset.Value;
+                return ResolveLocal(
+                    node.ValueKind == JsonValueKind.String ? node.GetString() ?? string.Empty : Text(node, "Path", "path"),
+                    node.ValueKind == JsonValueKind.String ? null : Text(node, "PathRoot", "pathRoot"));
+            }
+            return null;
+        }
+        return new GameAssetVisuals(Get("marquee"), Get("wheel"), Get("logo"));
     }
 
     private string? MediaPath(JsonElement source, string name)

@@ -1,9 +1,9 @@
 <Project>
   <PropertyGroup>
-    <Version>2.10.0</Version>
-    <FileVersion>2.10.0.0</FileVersion>
-    <AssemblyVersion>2.10.0.0</AssemblyVersion>
-    <InformationalVersion>2.10.0</InformationalVersion>
+    <Version>2.10.1</Version>
+    <FileVersion>2.10.1.0</FileVersion>
+    <AssemblyVersion>2.10.1.0</AssemblyVersion>
+    <InformationalVersion>2.10.1</InformationalVersion>
     <DefaultItemExcludes>$(DefaultItemExcludes);artifacts\**;.versioning\**</DefaultItemExcludes>
   </PropertyGroup>
 </Project>

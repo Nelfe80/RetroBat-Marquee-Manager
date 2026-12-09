@@ -546,6 +546,13 @@ public static class InstrumentPlan
 /// of its system. The rule here: for a game, what belongs to the game comes first, and
 /// the system's visual is the last resort, never a stand-in ranked above the game's.
 /// </summary>
+/// <summary>The media a GAME owns in the <c>Assets</c> table of a marquee snapshot
+/// (never the system's: that is <c>SystemAssets</c>).</summary>
+public readonly record struct GameAssetVisuals(string? Marquee, string? Wheel, string? Logo)
+{
+    public static GameAssetVisuals None => default;
+}
+
 public static class SurfaceVisual
 {
     /// <summary>True for a file of the system itself, not of one of its games: APIExpose
@@ -560,10 +567,21 @@ public static class SurfaceVisual
     /// <summary>The marquee offered by the stream, by rank. For a game: its scraped
     /// marquee, its own generated one, its logo, and only then its system's.</summary>
     public static string? Marquee(bool gameScope, string? marquee, string? generated, string? logo)
+        => Marquee(gameScope, marquee, generated, logo, GameAssetVisuals.None);
+
+    /// <summary>
+    /// Same, knowing what the game owns in the canonical <c>Assets</c> table (media of the
+    /// ROM folder that the legacy block never carries). For a game: its marquee, the
+    /// asset marquee, its generated marquee, its logo, the asset wheel and logo, and only
+    /// then its system's. Asset paths are the game's by construction (they live in
+    /// <c>roms\&lt;sys&gt;\images</c>, not under a "games" folder), so they are never
+    /// filtered by <see cref="IsSystemLevel"/>.
+    /// </summary>
+    public static string? Marquee(bool gameScope, string? marquee, string? generated, string? logo, GameAssetVisuals assets)
     {
         if (!gameScope) return First(marquee, generated, logo);
         return First(
-            Own(marquee), Own(generated), Own(logo),
+            Own(marquee), assets.Marquee, Own(generated), Own(logo), assets.Wheel, assets.Logo,
             // nothing of the game's own: the system's visual is better than a dark surface
             marquee, generated, logo);
     }
@@ -571,10 +589,21 @@ public static class SurfaceVisual
     /// <summary>The DMD offered by the stream, by rank: an animation, a still, the
     /// generated visual, then the logo. For a game, its own first.</summary>
     public static string? Dmd(bool gameScope, string? animation, string? still, string? generated, string? logo)
+        => Dmd(gameScope, animation, still, generated, logo, GameAssetVisuals.None);
+
+    /// <summary>
+    /// Same, knowing what the game owns in <c>Assets</c>: after its own animation, still
+    /// and generated visual come its scraped marquee, wheel and logo, and only then its
+    /// own legacy logo, then the system's animation, still, generated visual and logo.
+    /// Without assets (older APIExpose) the order is the historical one.
+    /// </summary>
+    public static string? Dmd(bool gameScope, string? animation, string? still, string? generated, string? logo, GameAssetVisuals assets)
     {
         if (!gameScope) return First(animation, still, generated, logo);
         return First(
-            Own(animation), Own(still), Own(generated), Own(logo),
+            Own(animation), Own(still), Own(generated),
+            assets.Marquee, assets.Wheel, assets.Logo,
+            Own(logo),
             animation, still, generated, logo);
     }
 
