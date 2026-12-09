@@ -536,6 +536,13 @@ public static class InstrumentPlan
     }
 }
 
+/// <summary>The media a GAME owns in the <c>Assets</c> table of a marquee snapshot
+/// (never the system's: that is <c>SystemAssets</c>).</summary>
+public readonly record struct GameAssetVisuals(string? Marquee, string? Wheel, string? Logo)
+{
+    public static GameAssetVisuals None => default;
+}
+
 /// <summary>
 /// Which visual a surface shows for an entry, when the stream offers several.
 ///
@@ -546,13 +553,6 @@ public static class InstrumentPlan
 /// of its system. The rule here: for a game, what belongs to the game comes first, and
 /// the system's visual is the last resort, never a stand-in ranked above the game's.
 /// </summary>
-/// <summary>The media a GAME owns in the <c>Assets</c> table of a marquee snapshot
-/// (never the system's: that is <c>SystemAssets</c>).</summary>
-public readonly record struct GameAssetVisuals(string? Marquee, string? Wheel, string? Logo)
-{
-    public static GameAssetVisuals None => default;
-}
-
 public static class SurfaceVisual
 {
     /// <summary>True for a file of the system itself, not of one of its games: APIExpose
