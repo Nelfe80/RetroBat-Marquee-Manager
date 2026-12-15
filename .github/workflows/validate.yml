@@ -21,3 +21,37 @@ jobs:
       - run: dotnet build RetroBatMarqueeManager.sln -c Release
       - run: dotnet test tests/MarqueeManager.Tests/MarqueeManager.Tests.csproj -c Release --no-build
       - run: dotnet test tests/MarqueeManager.Characterization.Tests/MarqueeManager.Characterization.Tests.csproj -c Release
+
+  installer:
+    needs: windows
+    if: github.event_name != 'pull_request' && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Ensure Inno Setup 6 available
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' } }
+      - name: Build installer candidate
+        shell: pwsh
+        env:
+          APIEXPOSE_SCREENSCRAPER_DEV_ID: ${{ secrets.APIEXPOSE_SCREENSCRAPER_DEV_ID }}
+          APIEXPOSE_SCREENSCRAPER_DEV_PASSWORD: ${{ secrets.APIEXPOSE_SCREENSCRAPER_DEV_PASSWORD }}
+        run: |
+          if (!$env:APIEXPOSE_SCREENSCRAPER_DEV_ID -or !$env:APIEXPOSE_SCREENSCRAPER_DEV_PASSWORD) {
+            Write-Warning 'ScreenScraper embedded developer credentials unavailable; candidate is for testing only.'
+          }
+          ./installer/build-installer.ps1 -RestoreNativeTools
+      - name: Smoke test fresh install and upgrade
+        shell: pwsh
+        run: ./installer/test-installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarqueeManager-Setup-2.10.2-candidate
+          path: dist/MarqueeManager-Setup.exe
+          if-no-files-found: error
+          retention-days: 30
