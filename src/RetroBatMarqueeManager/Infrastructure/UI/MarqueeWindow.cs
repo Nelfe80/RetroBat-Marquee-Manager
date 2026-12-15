@@ -264,23 +264,22 @@ namespace RetroBatMarqueeManager.Infrastructure.UI
         /// painting out of their state while silently refusing the events routed to
         /// them - a `lighting.engine` scoped `navigation` still lit the surface during
         /// play. Visible and addressable now agree.</summary>
-        public void SetDisplayScene(string scene)
+        public void SetDisplayScene(string scene, bool releaseScreen = false)
         {
             _activeScene = scene;
-            Dispatcher.BeginInvoke(new Action(() =>
+            void Apply()
             {
                 foreach (var host in _componentHosts) host.ApplyScene(scene);
-                ApplyDynamicSuppression(); // the flattened run differs per state
+                ApplyDynamicSuppression();
                 ScopeLayer(_lightingHost, "lighting.engine");
                 ScopeLayer(_effectsHost, "effects.engine");
                 ScopeBuiltInOverlays();
-                if (_surface != null && !_surface.When.Equals("both", StringComparison.OrdinalIgnoreCase))
-                {
-                    var active = _surface.ActiveIn(scene);
-                    if (active && Visibility != Visibility.Visible) Show();
-                    else if (!active && Visibility == Visibility.Visible) Hide();
-                }
-            }));
+                var active = !releaseScreen && (_surface?.ActiveIn(scene) ?? true);
+                if (active && !IsVisible) Show();
+                else if (!active && IsVisible) Hide();
+            }
+            if (Dispatcher.CheckAccess()) Apply();
+            else Dispatcher.BeginInvoke(new Action(Apply));
         }
 
         /// <summary>

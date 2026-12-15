@@ -1,3 +1,4 @@
+using MarqueeManager.Compositions.Core.Policy;
 using System.IO;
 using System.Text.Json;
 using MarqueeManager.Setup.Config;
@@ -53,6 +54,7 @@ public sealed class ScreenModel
     /// it is offered to no composer). Defaults to true so every existing document
     /// - which has no such field - keeps every screen managed.</summary>
     public bool ManagedByMarqueeManager { get; set; } = true;
+    public ScreenReleasePolicy ReleasePolicy { get; set; } = ScreenReleasePolicy.Default;
 }
 
 /// <summary>A dynamic surface as edited by the Setup.</summary>
@@ -123,7 +125,8 @@ public sealed class SurfacesStore
                     Usage = Str(element, "usage"),
                     Resolution = Str(element, "resolution"),
                     // absent = managed (existing documents predate this field)
-                    ManagedByMarqueeManager = Bool(element, "managedByMarqueeManager") ?? true
+                    ManagedByMarqueeManager = Bool(element, "managedByMarqueeManager") ?? true,
+                    ReleasePolicy = ScreenReleasePolicy.Read(element)
                 };
                 if (screen.Id.Length > 0) screens.Add(screen);
             }
@@ -285,7 +288,9 @@ public sealed class SurfacesStore
                 ["rotation"] = screen.Rotation,
                 ["usage"] = screen.Usage,
                 ["resolution"] = screen.Resolution,
-                ["managedByMarqueeManager"] = screen.ManagedByMarqueeManager
+                ["managedByMarqueeManager"] = screen.ManagedByMarqueeManager,
+                ["ingameMode"] = screen.ReleasePolicy.Mode,
+                ["externalIngameSystems"] = screen.ReleasePolicy.Systems
             }).ToList(),
             ["surfaces"] = surfaces.Select(Serialize).ToList()
         };

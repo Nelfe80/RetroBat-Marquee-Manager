@@ -1,3 +1,4 @@
+using MarqueeManager.Compositions.Core.Resolution;
 using System.IO;
 using System.Text.Json;
 
@@ -44,7 +45,13 @@ public sealed class CompositionAssignments
     public string DocumentPath => Path.Combine(_pluginRoot, "media", "assignments.json");
 
     public string UserFolder(string category, string system)
-        => Path.Combine(_pluginRoot, "media", category + "s", "user", SafeName(system));
+        => Path.Combine(_pluginRoot, "media", category == "dmd" ? "dmd" : category + "s", "user", SafeName(system));
+
+    public string? FindDmdUserFile(string system, string? rom)
+        => DmdUserMedia.Find(_pluginRoot, system, rom);
+
+    private IEnumerable<string> UserFolders(string category, string system)
+        => category == "dmd" ? DmdUserMedia.Folders(_pluginRoot, system) : new[] { UserFolder(category, system) };
 
     public string CompositionPath(string category, string system, string? rom)
         => rom == null
@@ -186,8 +193,12 @@ public sealed class CompositionAssignments
     /// folder - the runtime consults it for alias-named files.</summary>
     public int ReindexUserFolder(string category, string system, GameIdentityIndex identity)
     {
-        var folder = UserFolder(category, system);
-        if (!Directory.Exists(folder)) return 0;
+        return UserFolders(category, system).Where(Directory.Exists)
+            .Sum(folder => ReindexFolder(folder, system, identity));
+    }
+
+    private static int ReindexFolder(string folder, string system, GameIdentityIndex identity)
+    {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in Directory.EnumerateFiles(folder))
         {
@@ -205,9 +216,8 @@ public sealed class CompositionAssignments
     public (int UserFiles, int Compositions) Coverage(string category, string system)
     {
         var user = 0;
-        var folder = UserFolder(category, system);
-        if (Directory.Exists(folder))
-            user = Directory.EnumerateFiles(folder).Count(f => !Path.GetFileName(f).StartsWith('.'));
+        foreach (var folder in UserFolders(category, system).Where(Directory.Exists))
+            user += Directory.EnumerateFiles(folder).Count(f => !Path.GetFileName(f).StartsWith('.'));
         var compositions = 0;
         var compositionFolder = Path.Combine(_pluginRoot, "media", category + "s", SafeName(system));
         if (Directory.Exists(compositionFolder))

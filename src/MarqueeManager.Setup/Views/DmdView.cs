@@ -62,6 +62,36 @@ public sealed class DmdView : UserControl
         detectText.TextWrapping = TextWrapping.Wrap;
         page.Children.Add(Ui.Card(detectText));
 
+        page.Children.Add(Ui.SectionHeader(L.T("Médias DMD personnels", "Personal DMD media")));
+        var library = new StackPanel();
+        var userRoot = Path.Combine(_pluginRoot, "media", "dmd", "user");
+        var legacyRoot = Path.Combine(_pluginRoot, "media", "dmds", "user");
+        library.Children.Add(Ui.MutedLabel(L.T(
+            "Créez un sous-dossier par système (mame, psx…). Le fichier reprend exactement le nom de la ROM, sans son extension. Exemple : mame/jackrabt.gif. GIF et vidéos sont acceptés.",
+            "Create one folder per system (mame, psx…). Use the exact ROM filename without its extension. Example: mame/jackrabt.gif. GIFs and videos are supported.")));
+        var pathLabel = Ui.MutedLabel(userRoot);
+        pathLabel.TextWrapping = TextWrapping.Wrap;
+        library.Children.Add(pathLabel);
+        void OpenMediaFolder(string folder)
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
+            }
+            catch (Exception ex) { _status.Text = L.T("Dossier inaccessible : ", "Folder unavailable: ") + ex.Message; }
+        }
+        var mediaActions = new WrapPanel();
+        mediaActions.Children.Add(Ui.Button(L.T("Ouvrir mon dossier DMD", "Open my DMD folder"), (_, _) => OpenMediaFolder(userRoot)));
+        if (Directory.Exists(legacyRoot))
+            mediaActions.Children.Add(Ui.Button(L.T("Ouvrir l'ancien dossier dmds (toujours lu)", "Open legacy dmds folder (still read)"),
+                (_, _) => OpenMediaFolder(legacyRoot)));
+        library.Children.Add(mediaActions);
+        library.Children.Add(Ui.MutedLabel(L.T(
+            "Aucune migration nécessaire : l'ancien dossier dmds reste compatible. Les médias propres au jeu priment sur le logo du système.",
+            "No migration required: the legacy dmds folder remains supported. Game media take precedence over the system logo.")));
+        page.Children.Add(Ui.Card(library));
+
         // settings
         page.Children.Add(Ui.SectionHeader(L.T("Réglages", "Settings")));
         var settings = new StackPanel();

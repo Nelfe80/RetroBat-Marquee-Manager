@@ -94,6 +94,38 @@ public sealed class DiagnosticView : UserControl
             ? L.T($"APIExpose : connecté ({apiUrl}).", $"APIExpose: connected ({apiUrl}).")
             : L.T($"APIExpose : injoignable ({apiUrl}) - les surfaces resteront vides.",
                 $"APIExpose: unreachable ({apiUrl}) - surfaces will stay empty."));
+        // Read-only: do not override the user's APIExpose/EmulationStation settings.
+        if (ini.Get("DMD", "Enabled", "false").Equals("true", StringComparison.OrdinalIgnoreCase))
+        {
+            var esSettings = Path.GetFullPath(Path.Combine(_pluginRoot, "..", "..", "emulationstation",
+                ".emulationstation", "es_settings.cfg"));
+            try
+            {
+                if (File.Exists(esSettings))
+                {
+                    var config = System.Xml.Linq.XDocument.Load(esSettings);
+                    string? Setting(string key) => config.Descendants()
+                        .FirstOrDefault(e => (string?)e.Attribute("name") == "global.apiexpose.marquee_manager." + key)
+                        ?.Attribute("value")?.Value;
+                    bool Off(string? value) => value is "0" || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+                    if (Off(Setting("enabled")))
+                        sourceLines.Add(L.T("APIExpose : intégration MarqueeManager désactivée dans ES.", "APIExpose: MarqueeManager integration disabled in ES."));
+                    if (Off(Setting("websocket_assets.enabled")))
+                        sourceLines.Add(L.T("APIExpose : envoi des médias WebSocket désactivé dans ES.", "APIExpose: WebSocket media assets disabled in ES."));
+                    var profile = Setting("dmd_autogen_profile");
+                    var target = ini.Get("DMD", "Width", "128") + "x" + ini.Get("DMD", "Height", "32");
+                    if (!string.IsNullOrEmpty(profile) && !profile.Equals(target, StringComparison.OrdinalIgnoreCase))
+                        sourceLines.Add(L.T($"APIExpose : profil DMD {profile}, panneau {target}. Les DMD générés peuvent manquer.",
+                            $"APIExpose: DMD profile {profile}, panel {target}. Generated DMD images may be missing."));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+            {
+                sourceLines.Add(L.T("Réglages ES non lisibles : vérifier le profil DMD dans APIExpose.", "ES settings unreadable: check the DMD profile in APIExpose."));
+            }
+        }
+        sourceLines.Add(L.T("Dossier DMD personnel : media\\dmd\\user (ancien media\\dmds\\user toujours lu).",
+            "Personal DMD folder: media\\dmd\\user (legacy media\\dmds\\user still read)."));
         foreach (var (key, label) in new[]
                  {
                      ("SteamGridDbApiKey", "SteamGridDB"), ("TheGamesDbApiKey", "TheGamesDB"),

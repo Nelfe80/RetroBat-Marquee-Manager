@@ -1,3 +1,4 @@
+using MarqueeManager.Compositions.Core.Policy;
 using RetroBatMarqueeManager.Application.Services;
 using RetroBatMarqueeManager.Core.Interfaces;
 using RetroBatMarqueeManager.Infrastructure.Rendering.Skia;
@@ -15,6 +16,7 @@ public sealed class MarqueeController : IDisposable
     private volatile Dictionary<string, List<MarqueeWindow>> _windows = new(StringComparer.OrdinalIgnoreCase);
     // WPF thread only: which screen each window was opened on.
     private readonly Dictionary<MarqueeWindow, int> _windowScreens = new();
+    private IReadOnlyDictionary<int, ScreenReleasePolicy> _releasePolicies = new Dictionary<int, ScreenReleasePolicy>();
     private LightingSurfaceOptions? _lightingOptions;
     private LightingSurfaceOptions? _effectsOptions;
     private System.Windows.Threading.Dispatcher? _uiDispatcher;
@@ -99,6 +101,12 @@ public sealed class MarqueeController : IDisposable
             var unmanaged = _config.GetUnmanagedScreenIndices();
             if (unmanaged.Count > 0)
                 _logger.LogInformation("Screens excluded from MarqueeManager: {Screens}", string.Join(", ", unmanaged));
+
+            try
+            {
+                _releasePolicies = ScreenReleasePolicy.ReadScreens(Core.Surfaces.SurfacesDocument.PathFor(_config.BaseDirectory));
+            }
+            catch (Exception ex) { _logger.LogWarning(ex, "Unable to load screen release policies; keeping existing ownership"); }
 
             _lightingOptions = lightingOptions;
             _effectsOptions = effectsOptions;
@@ -205,10 +213,9 @@ public sealed class MarqueeController : IDisposable
             // running game behind its launcher
             window.NeverActivate = true;
         }
-        window.Show();
-        // apply the INITIAL display state: an ingame-only surface must
-        // not sit over ES from startup until the first scene event
-        window.SetDisplayScene(_displayScene);
+        // Apply the scene BEFORE showing: a screen reconnected during a pinball
+        // session must not flash over its native backglass.
+        ApplyWindowScene(window, screen, _displayContext);
         // …and whatever the panel stream said before this window existed
         ReplayPanelState(window);
         if (_lastMedia.TryGetValue(surface.Id, out var media) && File.Exists(media.Path))
@@ -238,6 +245,7 @@ public sealed class MarqueeController : IDisposable
             if (screen >= 0 && screen < screens.Length && !unmanaged.Contains(screen))
             {
                 window.Reposition();
+                ApplyWindowScene(window, screen, _displayContext);
                 continue;
             }
 
@@ -267,7 +275,14 @@ public sealed class MarqueeController : IDisposable
         }
     }
 
-    private volatile string _displayScene = "navigation";
+    private sealed record DisplayContext(string Scene, string? System);
+    private volatile DisplayContext _displayContext = new("navigation", null);
+
+    private void ApplyWindowScene(MarqueeWindow window, int screen, DisplayContext context)
+    {
+        var release = _releasePolicies.TryGetValue(screen, out var policy) && policy.Release(context.Scene, context.System);
+        window.SetDisplayScene(context.Scene, release);
+    }
 
     public bool HasTarget(string target) => GetWindows(target).Count > 0;
 
@@ -767,10 +782,17 @@ public sealed class MarqueeController : IDisposable
     }
 
     /// <summary>Display state switch, broadcast to every surface.</summary>
-    public void SetDisplayScene(string scene)
+    public void SetDisplayScene(string scene, string? system = null)
     {
-        _displayScene = scene;
-        foreach (var window in AllWindows()) window.SetDisplayScene(scene);
+        _displayContext = new(scene, system);
+        // _windowScreens is WPF-thread owned. Read the latest atomic context when
+        // dispatching, so a fast launch/end cannot replay an obsolete ownership.
+        _uiDispatcher?.BeginInvoke(new Action(() =>
+        {
+            var context = _displayContext;
+            foreach (var (window, screen) in _windowScreens.ToArray())
+                ApplyWindowScene(window, screen, context);
+        }));
     }
 
     /// <summary>Information overlays are keyed by owner; each owner belongs to a

@@ -238,6 +238,12 @@ public sealed class SetupMediaAssetResolver : IMediaAssetResolver
     /// existing extension - the same location the runtime's chain "user" link reads.</summary>
     private AssetLookup DropFolder(string categoryRoot, params string[] segments)
     {
+        if (categoryRoot == "dmd" && segments.Length == 2)
+        {
+            var path = _assignments.FindDmdUserFile(segments[0] == "systems" ? segments[1] : segments[0],
+                segments[0] == "systems" ? null : segments[1]);
+            return path == null ? AssetLookup.Missing : Found(path, "user");
+        }
         var parts = new List<string> { _pluginRoot, "media", categoryRoot, "user" };
         parts.AddRange(segments.Select(SafeName));
         var stem = Path.Combine(parts.ToArray());
@@ -256,7 +262,8 @@ public sealed class SetupMediaAssetResolver : IMediaAssetResolver
         => AssetLookup.Found(new MediaAsset(
             path,
             SetupImageDimensions.Read(path),
-            IsAnimated: Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase),
+            IsAnimated: new[] { ".gif", ".mp4", ".webm", ".mkv", ".avi", ".mov" }
+                .Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase),
             Provenance: provenance));
 
     private string SystemMediaRoot(string system)
@@ -266,7 +273,7 @@ public sealed class SetupMediaAssetResolver : IMediaAssetResolver
         => surfaceCategory.ToLowerInvariant() switch
         {
             "topper" => ("topper", "toppers"),
-            "dmd-virtual" or "dmd" => ("dmd", "dmd"),
+            "dmd-virtual" or "dmd" or "dmd-physical" => ("dmd", "dmd"),
             _ => ("marquee", "marquees")
         };
 }
@@ -434,15 +441,16 @@ public sealed class MediaResolutionPreview
         var categoryRoot = ctx.Category.ToLowerInvariant() switch
         {
             "topper" => "toppers",
-            "dmd-virtual" or "dmd" => "dmd",
+            "dmd-virtual" or "dmd" or "dmd-physical" => "dmd",
             _ => "marquees"
         };
         static string Safe(string s) => s.ToLowerInvariant();
         // SYSTEM scope keys by the FRONTEND name (mame.png); GAME scope by the
         // canonical folder (arcade\<rom>.png) where the game media actually lives.
+        var ext = categoryRoot == "dmd" ? ".*" : ".png";
         return ctx.Scope == MediaScope.System
-            ? $@"media\{categoryRoot}\user\systems\{Safe(ctx.FrontendSystem ?? ctx.CanonicalSystem ?? "")}.png"
-            : $@"media\{categoryRoot}\user\{Safe(ctx.CanonicalSystem ?? ctx.FrontendSystem ?? "")}\{Safe(ctx.Rom ?? "")}.png";
+            ? $@"media\{categoryRoot}\user\systems\{Safe(ctx.FrontendSystem ?? ctx.CanonicalSystem ?? "")}{ext}"
+            : $@"media\{categoryRoot}\user\{Safe(ctx.CanonicalSystem ?? ctx.FrontendSystem ?? "")}\{Safe(ctx.Rom ?? "")}{ext}";
     }
 
     /// <summary>The physical target size of a surface: its explicit bounds, else

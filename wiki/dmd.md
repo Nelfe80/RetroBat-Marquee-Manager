@@ -63,3 +63,20 @@ Au lancement d'un jeu de ces systèmes, MarqueeManager libère le DMD (et n'arr�
 ## `.lay` MAME
 
 Les vues `.lay` ne libèrent jamais le DMD physique : la vue `DMD_Only` est rendue hors écran puis transmise au DMD comme n'importe quel média. Seule `ActiveSystemsDMD` donne le contrôle externe.
+
+## Médias DMD personnels (2.10.2)
+
+Placez vos fichiers dans le dossier du plugin `RetroBat\plugins\MarqueeManager\media\dmd\user\<système>`.
+Utilisez le nom du fichier ROM sans son extension : pour `roms\mame\jackrabt.zip`,
+déposez par exemple `media\dmd\user\mame\jackrabt.gif`. Les fichiers 128×32
+sont idéaux sur un ZeDMD standard. GIF, MP4, WebM, MKV, AVI, MOV, PNG, JPG et WebP
+sont recherchés ; à dossier identique, les animations et vidéos passent avant les images fixes.
+Les anciens dossiers `media\dmds\user` sont toujours lus sans migration ni suppression.
+Le dossier du système exact passe avant le dossier commun `arcade` et les alias arcade
+(comme MAME, FBNeo, FinalBurn et CPS). Les médias système ne sont pas mélangés.
+
+Le DMD privilégie la chaîne configurée et les médias **du jeu** ; si aucun média
+dédié n'existe, son marquee, wheel ou logo est recherché, y compris les noms
+conventionnels et les médias référencés dans gamelist.xml, dans `roms\<système>\images`. À défaut, le nom sélectionné s'affiche
+en texte sur le DMD physique. L'assistant Diagnostic signale aussi les réglages
+APIExpose explicitement désactivés dans ES et un profil DMD différent du panneau.

@@ -1,3 +1,4 @@
+using MarqueeManager.Compositions.Core.Policy;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -463,6 +464,89 @@ public sealed class MonSetupView : UserControl
         managed.Unchecked += (_, _) => { screen.ManagedByMarqueeManager = false; RenderMap(); RenderScreenPanel(); };
         card.Children.Add(managed);
         card.Children.Add(managedHint);
+
+        if (active)
+        {
+            var releaseLabel = Ui.Label(L.T("Contrôle de cet écran pendant une partie", "Screen ownership during play"), 13);
+            releaseLabel.Margin = new Thickness(0, 10, 0, 4);
+            card.Children.Add(releaseLabel);
+            var modePicker = Ui.ComboBox(310);
+            foreach (var (key, fr, en) in new[]
+            {
+                (ScreenReleasePolicy.Managed, "Conserver MarqueeManager", "Keep MarqueeManager"),
+                (ScreenReleasePolicy.External, "Libérer pour tous les systèmes", "Release for all systems"),
+                (ScreenReleasePolicy.Selected, "Libérer pour les systèmes sélectionnés", "Release for selected systems")
+            })
+            {
+                var item = new ComboBoxItem { Tag = key, Content = L.T(fr, en) };
+                modePicker.Items.Add(item);
+                if (screen.ReleasePolicy.Mode == key) modePicker.SelectedItem = item;
+            }
+            if (modePicker.SelectedIndex < 0) modePicker.SelectedIndex = 0;
+            card.Children.Add(modePicker);
+            card.Children.Add(Ui.MutedLabel(L.T(
+                "Les fenêtres de cet écran sont masquées sans modifier les surfaces. Elles reviennent en navigation ES.",
+                "Windows on this screen are hidden without changing surfaces, and return while browsing ES.")));
+            var exceptions = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+            exceptions.Children.Add(Ui.MutedLabel(L.T("Identifiants des systèmes (séparés par des virgules)", "System folder IDs (comma-separated)")));
+            var systemBox = new TextBox { Text = string.Join(", ", screen.ReleasePolicy.Systems), MinHeight = 28, TextWrapping = TextWrapping.Wrap };
+            systemBox.TextChanged += (_, _) => screen.ReleasePolicy = screen.ReleasePolicy with
+            { Systems = ScreenReleasePolicy.ParseSystems(systemBox.Text) };
+            exceptions.Children.Add(systemBox);
+            var preset = Ui.Button(L.T("Ajouter les systèmes de flipper", "Add pinball systems"), (_, _) =>
+                systemBox.Text = string.Join(", ", screen.ReleasePolicy.Systems.Concat(ScreenReleasePolicy.PinballSystems).Distinct(StringComparer.OrdinalIgnoreCase)));
+            preset.HorizontalAlignment = HorizontalAlignment.Left;
+            exceptions.Children.Add(preset);
+            var selectSystems = Ui.Button(L.T("Choisir dans les systèmes installés…", "Choose from installed systems…"), (_, _) =>
+            {
+                var choices = screen.ReleasePolicy.Systems.Concat(ScreenReleasePolicy.PinballSystems).ToList();
+                try
+                {
+                    var romRoot = System.IO.Path.GetFullPath(System.IO.Path.Combine(_pluginRoot, "..", "..", "roms"));
+                    if (System.IO.Directory.Exists(romRoot))
+                        choices.AddRange(System.IO.Directory.EnumerateDirectories(romRoot)
+                            .Select(System.IO.Path.GetFileName).OfType<string>());
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
+                var list = new ListBox { SelectionMode = SelectionMode.Multiple, MinHeight = 250, MaxHeight = 430 };
+                foreach (var choice in choices.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(v => v, StringComparer.OrdinalIgnoreCase))
+                {
+                    list.Items.Add(choice);
+                    if (screen.ReleasePolicy.Systems.Contains(choice, StringComparer.OrdinalIgnoreCase))
+                        list.SelectedItems.Add(choice);
+                }
+                var body = new StackPanel { Margin = new Thickness(12) };
+                body.Children.Add(Ui.MutedLabel(L.T("Choisissez les systèmes qui utilisent cet écran eux-mêmes.", "Choose systems that own this screen themselves.")));
+                body.Children.Add(list);
+                var dialog = new Window
+                {
+                    Title = L.T("Systèmes qui libèrent cet écran", "Systems that release this screen"),
+                    Width = 460, SizeToContent = SizeToContent.Height, Content = body,
+                    Owner = Window.GetWindow(this), WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Background = Ui.Background
+                };
+                var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+                buttons.Children.Add(Ui.Button(L.T("Valider", "Apply"), (_, _) => dialog.DialogResult = true, primary: true));
+                buttons.Children.Add(Ui.Button(L.T("Annuler", "Cancel"), (_, _) => dialog.DialogResult = false));
+                body.Children.Add(buttons);
+                if (dialog.ShowDialog() == true)
+                    systemBox.Text = string.Join(", ", list.SelectedItems.Cast<string>());
+            });
+            selectSystems.HorizontalAlignment = HorizontalAlignment.Left;
+            exceptions.Children.Add(selectSystems);
+            exceptions.Visibility = screen.ReleasePolicy.Mode == ScreenReleasePolicy.Selected ? Visibility.Visible : Visibility.Collapsed;
+            modePicker.SelectionChanged += (_, _) =>
+            {
+                if ((modePicker.SelectedItem as ComboBoxItem)?.Tag is string mode)
+                {
+                    screen.ReleasePolicy = screen.ReleasePolicy with { Mode = mode };
+                    exceptions.Visibility = mode == ScreenReleasePolicy.Selected ? Visibility.Visible : Visibility.Collapsed;
+                    RenderMap();
+                }
+            };
+            card.Children.Add(exceptions);
+        }
 
         // An absent screen can be dropped from the plan. Matching by resolution catches
         // the ordinary unplug/replug, but nothing catches every case - a panel replaced

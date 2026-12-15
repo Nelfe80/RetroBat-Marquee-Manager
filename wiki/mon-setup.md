@@ -125,3 +125,18 @@ Le composant **Hiscores** affiche le classement du jeu courant. Ses options (ins
 ## Sous le capot
 
 Le plan et les surfaces vivent dans `state\surfaces.json` (les positions physiques serviront aux futures animations traversantes). Une configuration `[Screens]` héritée est convertie automatiquement au premier lancement, à comportement identique ; un écran débranché reste dans le plan, grisé, et retrouve ses réglages au rebranchement. Si APIExpose redémarre, chaque flux se reconnecte tout seul après cinq secondes.
+
+## Laisser un écran à un logiciel externe (backglass)
+
+Dans **Mon setup**, sélectionnez l'écran Windows qui sert de backglass.
+Sous **Contrôle de cet écran pendant une partie**, choisissez de conserver
+MarqueeManager, de libérer l'écran pour tous les systèmes, ou uniquement pour
+les systèmes sélectionnés. Le bouton **Ajouter les systèmes de flipper** remplit
+la liste avec les identifiants courants de Visual Pinball, Future Pinball, Pinball
+FX et Zaccaria Pinball. Enregistrez le plan et redémarrez MarqueeManager.
+
+Pendant une partie concernée, toutes les fenêtres MarqueeManager de cet écran
+sont masquées (pas de calque noir au-dessus du backglass). Elles reprennent leur
+état en navigation ES à la fin de la partie. Les autres écrans et le ZeDMD
+physique suivent leurs réglages indépendants. Les installations existantes
+conservent par défaut le comportement précédent.

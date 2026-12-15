@@ -1119,29 +1119,57 @@ public sealed class WebSocketListenerService : BackgroundService
         var dmd = Child(media, "Dmd", "dmd");
         var generatedDmdPath = MediaPath(dmd, "Generated");
         var stillDmdPath = MediaPath(dmd, "Still");
-        var chainedDmd = _compositionChains.Resolve("dmd", resolveMeta, systemScope, source => source.ToLowerInvariant() switch
+        var animation = FirstAnimation(dmd);
+        var gameAnimation = systemScope ? animation : FirstAnimation(dmd, gameOnly: true);
+        var gameStill = systemScope ? stillDmdPath : OwnMediaPath(dmd, "Still") ?? ownAssets.DmdStill;
+        var gameGenerated = systemScope ? generatedDmdPath : OwnMediaPath(dmd, "Generated") ?? ownAssets.DmdGenerated;
+        var gameLogo = systemScope ? MediaPath(media, "Logo") : OwnMediaPath(media, "Logo");
+
+        // Use the actual snapshot identity, not a possibly older frontend event on
+        // another websocket. A ROM selected in a collection still has its own folder.
+        var gamePath = Text(selection, "GamePath", "gamePath");
+        var dmdSystem = SystemFromPath(gamePath);
+        if (dmdSystem.Length == 0) dmdSystem = Text(selection, "FrontendSystem", "frontendSystem");
+        if (dmdSystem.Length == 0) dmdSystem = resolveMeta?.System ?? "";
+        var dmdMeta = resolveMeta;
+        if (dmdMeta != null && dmdSystem.Length > 0) dmdMeta = dmdMeta with { System = dmdSystem };
+
+        // Legacy APIExpose configurations may publish no asset table. Try the
+        // exact local ROM's conventional ES media filenames before settling for text.
+        if (!systemScope && !string.IsNullOrWhiteSpace(gamePath) &&
+            (_config.DmdEnabled || _config.GetTargetsForContent("dmd").Count > 0) &&
+            SurfaceVisual.OwnDmd(gameAnimation, gameStill, gameGenerated, gameLogo, ownAssets) == null &&
+            _compositionChains.UserDropFile("dmd", dmdMeta, false) == null)
         {
-            "animations" => FirstAnimation(dmd),
-            "still" => stillDmdPath,
-            "generated" => generatedDmdPath,
+            var local = MarqueeManager.Compositions.Core.Resolution.RomVisualLookup.Find(gamePath);
+            ownAssets = new GameAssetVisuals(ownAssets.Marquee ?? local.Marquee,
+                ownAssets.Wheel ?? local.Wheel, ownAssets.Logo ?? local.Logo,
+                ownAssets.DmdStill, ownAssets.DmdGenerated);
+            gameAnimation ??= local.Animation;
+            gameStill ??= local.Still;
+        }
+
+        // Preserve the saved chain, but in game scope only offer game-owned slots.
+        var chainedDmd = _compositionChains.Resolve("dmd", dmdMeta, systemScope, source => source.ToLowerInvariant() switch
+        {
+            "animations" => gameAnimation,
+            "still" => gameStill,
+            "generated" => gameGenerated,
+            "marquee" => ownAssets.Marquee,
+            "logo" => ownAssets.Wheel ?? ownAssets.Logo ?? gameLogo,
             _ => null
         });
-        // may be null: a creation or a gabarit can still carry this entry.
-        // The logo closes the list: a game whose DMD visual was never generated shows its
-        // own logo rather than its system's DMD, and a system without any DMD visual shows
-        // its logo rather than staying on the system the user just left.
-        var dmdPath = chainedDmd
-                      ?? SurfaceVisual.Dmd(!systemScope, FirstAnimation(dmd), stillDmdPath, generatedDmdPath, MediaPath(media, "Logo"), ownAssets);
-        // Keep the generated game DMD behind text even when an animation is preferred while idle.
-        if (dmdPath != null)
-        {
-            var ownGenerated = !systemScope && SurfaceVisual.IsSystemLevel(generatedDmdPath) ? null : generatedDmdPath;
-            await _dmd.SetBaseMediaAsync(dmdPath, cancellationToken, ownGenerated ?? stillDmdPath ?? dmdPath);
-        }
-        else
-        {
-            _logger.LogInformation("DMD: the stream offers no visual for {Entry}, the previous one stays", snapshotMeta?.Rom ?? _selectedSystem);
-        }
+        var ownDmd = chainedDmd ?? SurfaceVisual.OwnDmd(gameAnimation, gameStill, gameGenerated, gameLogo, ownAssets);
+        // Keep the virtual surface's historical system fallback. On a physical panel
+        // show the selected game's name instead of a misleading persistent system logo.
+        var dmdPath = ownDmd ?? SurfaceVisual.Dmd(!systemScope, animation, stillDmdPath, generatedDmdPath, MediaPath(media, "Logo"), ownAssets);
+        var fallbackLabel = Text(selection, "GameName", "gameName", "Name", "name");
+        if (fallbackLabel.Length == 0) fallbackLabel = systemScope ? dmdSystem : dmdMeta?.Rom ?? dmdSystem;
+        var physicalPath = systemScope ? dmdPath : ownDmd;
+        _logger.LogInformation("DMD selection {System}/{Rom}: {Source}", dmdSystem, dmdMeta?.Rom,
+            physicalPath ?? $"text: {fallbackLabel}");
+        await _dmd.SetBaseMediaAsync(physicalPath, cancellationToken, gameGenerated ?? gameStill ?? physicalPath,
+            fallbackLabel);
         foreach (var target in _config.GetTargetsForContent("dmd"))
         {
             var surfaceCreation = _compositionChains.SurfaceCreation("dmd", target, resolveMeta, systemScope);
@@ -2334,16 +2362,20 @@ public sealed class WebSocketListenerService : BackgroundService
         }
         // a new play session: drop any effect still pending from the previous one
         CancelDeferredEffects();
+        var system = ExtractSystem(payload);
+        if (system.Length == 0) system = _selectedSystem ?? string.Empty;
+        var romSystem = SystemFromPath(Text(payload, "GamePath", "gamePath", "Path", "path"));
+        if (romSystem.Length == 0)
+            romSystem = SystemFromPath(Text(Child(payload, "Running", "running", "Selected", "selected", "Game", "game"),
+                "GamePath", "gamePath", "Path", "path"));
         _displayScene = "ingame";
-        _surfaces.SetDisplayScene("ingame");
+        _surfaces.SetDisplayScene("ingame", romSystem.Length > 0 ? romSystem : system);
         _presentation.MarkGameStarted();
         // game launch drama: silent power cycle - the play session stays clean
         _surfaces.SetLightingIngame(true);
         _surfaces.PowerCycleLighting();
         // yield the CPU to the emulator during play (input latency); restored on game end
         ProcessPriorityHelper.Apply(_config.GetValue("Settings", "ProcessPriorityInGame", "belownormal"));
-        var system = ExtractSystem(payload);
-        if (system.Length == 0) system = _selectedSystem ?? string.Empty;
         if (system.Length > 0) _selectedSystem = system;
         var rom = ExtractRom(payload);
         if (rom.Length > 0) _runningRom = rom;
@@ -2661,7 +2693,7 @@ public sealed class WebSocketListenerService : BackgroundService
             }
             return null;
         }
-        return new GameAssetVisuals(Get("marquee"), Get("wheel"), Get("logo"));
+        return new GameAssetVisuals(Get("marquee"), Get("wheel"), Get("logo"), Get("dmd"), Get("generated-dmd"));
     }
 
     private string? MediaPath(JsonElement source, string name)
@@ -2672,7 +2704,14 @@ public sealed class WebSocketListenerService : BackgroundService
             node.ValueKind == JsonValueKind.String ? null : Text(node, "PathRoot", "pathRoot"));
     }
 
-    private string? FirstAnimation(JsonElement dmd)
+    private string? OwnMediaPath(JsonElement source, string name)
+    {
+        var node = Child(source, name, name.ToLowerInvariant());
+        var path = MediaPath(source, name);
+        return SurfaceVisual.IsGameMedia(path, Text(node, "Scope", "scope")) ? path : null;
+    }
+
+    private string? FirstAnimation(JsonElement dmd, bool gameOnly = false)
     {
         var animations = Child(dmd, "Animations", "animations");
         if (animations.ValueKind != JsonValueKind.Array) return null;
@@ -2681,7 +2720,7 @@ public sealed class WebSocketListenerService : BackgroundService
             var path = ResolveLocal(
                 item.ValueKind == JsonValueKind.String ? item.GetString() ?? string.Empty : Text(item, "Path", "path"),
                 item.ValueKind == JsonValueKind.String ? null : Text(item, "PathRoot", "pathRoot"));
-            if (path != null) return path;
+            if (path != null && (!gameOnly || SurfaceVisual.IsGameMedia(path, Text(item, "Scope", "scope")))) return path;
         }
         return null;
     }

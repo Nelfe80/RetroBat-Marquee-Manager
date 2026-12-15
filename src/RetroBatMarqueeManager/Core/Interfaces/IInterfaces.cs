@@ -129,7 +129,7 @@ public interface IConfigService
 public interface IDmdService : IDisposable
 {
     Task InitializeAsync(CancellationToken cancellationToken = default);
-    Task SetBaseMediaAsync(string path, CancellationToken cancellationToken = default, string? textBackgroundPath = null);
+    Task SetBaseMediaAsync(string? path, CancellationToken cancellationToken = default, string? textBackgroundPath = null, string? fallbackLabel = null);
     Task SetPersistentTextAsync(string owner, string text, int priority, CancellationToken cancellationToken = default, string? rotationGroup = null, string? detailColor = null, int rotationDurationMs = 4000, bool focusOnChange = false);
     Task ShowNotificationAsync(string owner, string title, string detail, string? badgePath, int durationMs, int priority, CancellationToken cancellationToken = default);
     void SetStatusBadges(IReadOnlyList<string> badgePaths);

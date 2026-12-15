@@ -538,7 +538,8 @@ public static class InstrumentPlan
 
 /// <summary>The media a GAME owns in the <c>Assets</c> table of a marquee snapshot
 /// (never the system's: that is <c>SystemAssets</c>).</summary>
-public readonly record struct GameAssetVisuals(string? Marquee, string? Wheel, string? Logo)
+public readonly record struct GameAssetVisuals(string? Marquee, string? Wheel, string? Logo,
+    string? DmdStill = null, string? DmdGenerated = null)
 {
     public static GameAssetVisuals None => default;
 }
@@ -606,6 +607,23 @@ public static class SurfaceVisual
             Own(logo),
             animation, still, generated, logo);
     }
+
+    /// <summary>Scope from the snapshot is authoritative; legacy streams carry only paths.
+    /// ROM-folder images are game media too (no /games/ segment).</summary>
+    public static bool IsGameMedia(string? path, string? scope = null)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (string.Equals(scope, "system", StringComparison.OrdinalIgnoreCase)) return false;
+        if (string.Equals(scope, "game", StringComparison.OrdinalIgnoreCase)) return true;
+        return !IsSystemLevel(path) || path.Replace((char)92, '/').Contains("/roms/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Only game-owned visuals. Do not rank the system's animation ahead of the
+    /// game's scraped logo via the configured DMD chain. Null requests an entry name.</summary>
+    public static string? OwnDmd(string? animation, string? still, string? generated,
+        string? logo, GameAssetVisuals assets)
+        => First(animation, still, assets.DmdStill, generated, assets.DmdGenerated,
+            assets.Marquee, assets.Wheel, assets.Logo, logo);
 
     private static string? Own(string? path) => IsSystemLevel(path) ? null : path;
 

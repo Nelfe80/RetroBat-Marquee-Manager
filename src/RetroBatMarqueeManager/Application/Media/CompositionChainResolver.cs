@@ -1,3 +1,4 @@
+using MarqueeManager.Compositions.Core.Resolution;
 using System.Text.Json;
 using RetroBatMarqueeManager.Application.Lighting;
 
@@ -65,15 +66,19 @@ public sealed class CompositionChainResolver
             string? path = null;
             if (source.Equals("composition", StringComparison.OrdinalIgnoreCase))
             {
-                path = systemScope || string.IsNullOrEmpty(rom)
-                    ? FirstExisting(CategoryRoot(category), "systems", SafeName(system!))
-                    : FirstExisting(CategoryRoot(category), SafeName(system!), SafeName(rom!));
+                path = category.Equals("dmd", StringComparison.OrdinalIgnoreCase)
+                    ? CategoryCreation(category, meta, systemScope)
+                    : systemScope || string.IsNullOrEmpty(rom)
+                        ? FirstExisting(CategoryRoot(category), "systems", SafeName(system!))
+                        : FirstExisting(CategoryRoot(category), SafeName(system!), SafeName(rom!));
             }
             else if (source.Equals("user", StringComparison.OrdinalIgnoreCase))
             {
-                path = systemScope || string.IsNullOrEmpty(rom)
-                    ? FirstExisting(Path.Combine(CategoryRoot(category), "user"), "systems", SafeName(system!))
-                    : ResolveUserFile(category, system!, rom!);
+                path = category.Equals("dmd", StringComparison.OrdinalIgnoreCase)
+                    ? UserDropFile(category, meta, systemScope)
+                    : systemScope || string.IsNullOrEmpty(rom)
+                        ? FirstExisting(Path.Combine(CategoryRoot(category), "user"), "systems", SafeName(system!))
+                        : ResolveUserFile(category, system!, rom!);
             }
             else if (source.StartsWith("template:", StringComparison.OrdinalIgnoreCase))
             {
@@ -113,11 +118,13 @@ public sealed class CompositionChainResolver
         var system = meta?.System;
         var rom = meta?.Rom;
         if (string.IsNullOrEmpty(system) || string.IsNullOrEmpty(surfaceId)) return null;
-        var root = Path.Combine(CategoryRoot(category), "surfaces", SafeName(surfaceId));
+        // New dmd creations live under dmd; retain the historical dmds root.
         // arcade family: the user may have saved under the frontend name (mame) while
         // the runtime is fed the canonical one (arcade), or vice versa - try both.
         foreach (var sys in SystemSpellings(system!))
+        foreach (var categoryRoot in CategoryRoots(category))
         {
+            var root = Path.Combine(categoryRoot, "surfaces", SafeName(surfaceId));
             var path = systemScope || string.IsNullOrEmpty(rom)
                 ? FirstExisting(root, "systems", SafeName(sys))
                 : FirstExisting(root, SafeName(sys), SafeName(rom!));
@@ -185,10 +192,11 @@ public sealed class CompositionChainResolver
         var rom = meta?.Rom;
         if (string.IsNullOrEmpty(system)) return null;
         foreach (var sys in SystemSpellings(system!))
+        foreach (var root in CategoryRoots(category))
         {
             var path = systemScope || string.IsNullOrEmpty(rom)
-                ? FirstExisting(CategoryRoot(category), "systems", SafeName(sys))
-                : FirstExisting(CategoryRoot(category), SafeName(sys), SafeName(rom!));
+                ? FirstExisting(root, "systems", SafeName(sys))
+                : FirstExisting(root, SafeName(sys), SafeName(rom!));
             if (path != null) return path;
         }
         return null;
@@ -201,6 +209,8 @@ public sealed class CompositionChainResolver
         var system = meta?.System;
         var rom = meta?.Rom;
         if (string.IsNullOrEmpty(system)) return null;
+        if (category.Equals("dmd", StringComparison.OrdinalIgnoreCase))
+            return DmdUserMedia.Find(_baseDirectory, system, systemScope ? null : rom, LoadSidecar);
         if (systemScope || string.IsNullOrEmpty(rom))
         {
             foreach (var sys in SystemSpellings(system!))
@@ -359,6 +369,11 @@ public sealed class CompositionChainResolver
 
     // ================= helpers =================
 
+    private IEnumerable<string> CategoryRoots(string category)
+        => category.Equals("dmd", StringComparison.OrdinalIgnoreCase)
+            ? DmdUserMedia.Roots(_baseDirectory)
+            : new[] { CategoryRoot(category) };
+
     private string CategoryRoot(string category)
         => Path.Combine(_baseDirectory, "media", category.ToLowerInvariant() + "s");
 
@@ -380,7 +395,7 @@ public sealed class CompositionChainResolver
     public static IEnumerable<string> SystemNames(string system)
     {
         yield return system;
-        if (system.Equals("mame", StringComparison.OrdinalIgnoreCase)) yield return "arcade";
+        if (new[] { "mame", "fbneo", "fba", "hbmame" }.Contains(system, StringComparer.OrdinalIgnoreCase)) yield return "arcade";
         else if (system.Equals("arcade", StringComparison.OrdinalIgnoreCase)) yield return "mame";
     }
 

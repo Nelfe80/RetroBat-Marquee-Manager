@@ -63,3 +63,19 @@ When a game from these systems starts, MarqueeManager releases the DMD (and only
 ## MAME `.lay`
 
 `.lay` views never release the physical DMD: the `DMD_Only` view is rendered offscreen and sent to the DMD like any other media. Only `ActiveSystemsDMD` grants external control.
+
+## Personal DMD media (2.10.2)
+
+Use the plugin folder `RetroBat\plugins\MarqueeManager\media\dmd\user\<system>`.
+Match the ROM filename without its extension: for `roms\mame\jackrabt.zip`, drop
+`media\dmd\user\mame\jackrabt.gif`. Prefer native 128×32 assets for a standard ZeDMD.
+GIF, MP4, WebM, MKV, AVI, MOV, PNG, JPG and WebP are supported; animations and
+videos precede still images in the same folder. Legacy `media\dmds\user` folders
+are still read without migration or deletion. The exact frontend takes precedence
+over shared `arcade` and arcade game aliases; system artwork is kept separate.
+
+The DMD first considers game-owned media in the configured chain, then the game's
+marquee, wheel or logo, including conventional ES filenames and local gamelist.xml references.
+With no usable game visual, the physical DMD shows the selected game's name.
+The Diagnostics page also reports explicitly disabled APIExpose settings and
+DMD generation profiles that differ from the panel resolution.

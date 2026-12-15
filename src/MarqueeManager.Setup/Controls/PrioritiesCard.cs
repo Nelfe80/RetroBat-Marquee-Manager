@@ -430,6 +430,7 @@ public sealed class PrioritiesCard : UserControl
 
     private bool UserFileExists(string category, string system, string rom)
     {
+        if (category == "dmd") return _assignments.FindDmdUserFile(system, rom) != null;
         var folder = _assignments.UserFolder(category, system);
         if (!Directory.Exists(folder)) return false;
         if (Directory.EnumerateFiles(folder, Safe(rom) + ".*").Any()) return true;

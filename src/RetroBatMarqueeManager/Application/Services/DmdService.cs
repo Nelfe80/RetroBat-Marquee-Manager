@@ -20,6 +20,7 @@ public sealed class DmdService : IDmdService
     private CancellationTokenSource? _mediaCancellation;
     private Process? _ownedDmdExt;
     private string? _baseMedia;
+    private string? _baseFallbackLabel;
     private string? _textBackgroundMedia;
     private byte[]? _layoutFrame;
     private bool _externalControl;
@@ -316,13 +317,13 @@ public sealed class DmdService : IDmdService
         };
     }
 
-    public Task SetBaseMediaAsync(string path, CancellationToken cancellationToken = default, string? textBackgroundPath = null)
+    public Task SetBaseMediaAsync(string? path, CancellationToken cancellationToken = default,
+        string? textBackgroundPath = null, string? fallbackLabel = null)
     {
-        if (_externalControl) return Task.CompletedTask;
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return Task.CompletedTask;
         lock (_sync)
         {
-            _baseMedia = path;
+            _baseMedia = !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? path : null;
+            _baseFallbackLabel = fallbackLabel ?? "";
             _textBackgroundMedia = !string.IsNullOrWhiteSpace(textBackgroundPath) && File.Exists(textBackgroundPath)
                 ? textBackgroundPath
                 : path;
@@ -416,7 +417,11 @@ public sealed class DmdService : IDmdService
             StopOwnedPlayback(reopenNative: false);
             ClearPhysicalDmd();
             CloseNative();
-            lock (_sync) _layoutFrame = null;
+            lock (_sync)
+            {
+                _layoutFrame = null;
+                _displayedMediaKey = null;
+            }
             return;
         }
 
@@ -512,6 +517,7 @@ public sealed class DmdService : IDmdService
         if (!_config.DmdEnabled || _externalControl || cancellationToken.IsCancellationRequested) return Task.CompletedTask;
         PersistentContent? content;
         string? media;
+        string? fallbackLabel;
         string? textBackground;
         string[] statusBadges;
         byte[]? layout;
@@ -522,6 +528,7 @@ public sealed class DmdService : IDmdService
             var now = DateTime.UtcNow;
             content = SelectPersistentContent(now);
             media = _baseMedia;
+            fallbackLabel = _baseFallbackLabel;
             textBackground = _textBackgroundMedia;
             statusBadges = _statusBadges.ToArray();
             layout = _layoutFrame;
@@ -562,7 +569,7 @@ public sealed class DmdService : IDmdService
             RenderPixels(layout);
             return Task.CompletedTask;
         }
-        if (string.IsNullOrWhiteSpace(media)) return Task.CompletedTask;
+        if (string.IsNullOrWhiteSpace(media) && fallbackLabel == null) return Task.CompletedTask;
         // Lot A: hand the (potentially slow) base-media decode to the DMD worker,
         // unless we ARE that worker (inlineMedia) or the async pipeline is disabled.
         if (_config.DmdAsyncMediaPipeline && !inlineMedia)
@@ -570,7 +577,7 @@ public sealed class DmdService : IDmdService
             SignalMediaPipeline();
             return Task.CompletedTask;
         }
-        return RenderMediaAsync(media, cancellationToken);
+        return RenderMediaAsync(media, fallbackLabel, cancellationToken);
     }
 
     private async Task RunPersistentRotationAsync(CancellationToken cancellationToken)
@@ -661,9 +668,9 @@ public sealed class DmdService : IDmdService
 
     private static int RotationDurationMs(PersistentContent item) => item.RotationDurationMs;
 
-    private Task RenderMediaAsync(string path, CancellationToken cancellationToken)
+    private Task RenderMediaAsync(string? path, string? fallbackLabel, CancellationToken cancellationToken)
     {
-        var key = MediaKey(path);
+        var key = string.IsNullOrWhiteSpace(path) ? "text:" + fallbackLabel : MediaKey(path) + "|" + fallbackLabel;
         // Lot A: skip a redundant decode/native render when the exact same base media
         // (path + size + mtime) is already on the panel.
         if (_config.DmdAsyncMediaPipeline && key != null)
@@ -672,11 +679,17 @@ public sealed class DmdService : IDmdService
                 if (string.Equals(key, _displayedMediaKey, StringComparison.Ordinal)) return Task.CompletedTask;
         }
         StopOwnedPlayback();
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            RenderFallback(fallbackLabel, key);
+            return Task.CompletedTask;
+        }
         var extension = Path.GetExtension(path);
         if (VideoExtensions.Contains(extension))
         {
-            StartOwnedDmdExt(path);
-            lock (_sync) _displayedMediaKey = key;
+            if (StartOwnedDmdExt(path))
+                lock (_sync) _displayedMediaKey = key;
+            else RenderFallback(fallbackLabel, key);
             return Task.CompletedTask;
         }
         // no native panel connected: RenderPixels drops every frame, so decoding
@@ -685,26 +698,45 @@ public sealed class DmdService : IDmdService
         if (extension.Equals(".gif", StringComparison.OrdinalIgnoreCase))
         {
             var frames = _renderer.RenderAnimation(path, _config.DmdWidth, _config.DmdHeight);
+            if (frames.Count == 0)
+            {
+                RenderFallback(fallbackLabel, key);
+                return Task.CompletedTask;
+            }
             _mediaCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+            var token = _mediaCancellation.Token;
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    while (!_mediaCancellation.Token.IsCancellationRequested)
+                    while (!token.IsCancellationRequested)
                         foreach (var frame in frames)
                         {
+                            token.ThrowIfCancellationRequested();
                             RenderPixels(frame.Pixels);
-                            await Task.Delay(frame.DelayMs, _mediaCancellation.Token);
+                            await Task.Delay(frame.DelayMs, token);
                         }
                 }
                 catch (OperationCanceledException) { }
-            }, _mediaCancellation.Token);
+            }, token);
             lock (_sync) _displayedMediaKey = key;
             return Task.CompletedTask;
         }
-        RenderPixels(_renderer.RenderImage(path, _config.DmdWidth, _config.DmdHeight));
-        lock (_sync) _displayedMediaKey = key;
+        var pixels = _renderer.RenderImage(path, _config.DmdWidth, _config.DmdHeight);
+        if (pixels.Length == 0) RenderFallback(fallbackLabel, key);
+        else
+        {
+            RenderPixels(pixels);
+            lock (_sync) _displayedMediaKey = key;
+        }
         return Task.CompletedTask;
+    }
+
+    private void RenderFallback(string? label, string? key)
+    {
+        if (!_nativeOpen) return;
+        RenderPixels(_renderer.RenderEntryName(label ?? "", _config.DmdWidth, _config.DmdHeight));
+        lock (_sync) _displayedMediaKey = key;
     }
 
     private readonly object _nativeRenderSync = new();
@@ -724,12 +756,12 @@ public sealed class DmdService : IDmdService
         catch (Exception ex) { _logger.LogWarning(ex, "DMD frame rendering failed"); }
     }
 
-    private void StartOwnedDmdExt(string path)
+    private bool StartOwnedDmdExt(string path)
     {
         if (!File.Exists(_config.DmdExePath))
         {
             _logger.LogWarning("Private dmdext executable unavailable for {Path}", path);
-            return;
+            return false;
         }
         try
         {
@@ -747,11 +779,14 @@ public sealed class DmdService : IDmdService
             info.ArgumentList.Add("-d");
             info.ArgumentList.Add(_config.DmdModel);
             _ownedDmdExt = Process.Start(info);
+            if (_ownedDmdExt != null) return true;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Unable to start private dmdext for {Path}", path);
         }
+        if (!_externalControl && _wrapper.IsLoaded && !_nativeOpen) _nativeOpen = _wrapper.Open() >= 0;
+        return false;
     }
 
     private void StopOwnedPlayback(bool reopenNative = true)

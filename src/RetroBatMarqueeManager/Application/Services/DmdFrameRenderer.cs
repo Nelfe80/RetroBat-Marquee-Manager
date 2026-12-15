@@ -20,9 +20,44 @@ public sealed class DmdFrameRenderer
         }
         catch (Exception ex)
         {
+            // System.Drawing cannot decode WebP (common ES logo format). Skia is
+            // already shipped with the runtime; convert to a GDI-compatible PNG.
+            try
+            {
+                using var bitmap = SkiaSharp.SKBitmap.Decode(path);
+                if (bitmap != null)
+                {
+                    using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+                    using var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                    using var stream = new MemoryStream(png.ToArray());
+                    using var source = Image.FromStream(stream);
+                    using var frame = DrawContained(source, width, height);
+                    return ToRgb24(frame);
+                }
+            }
+            catch (Exception fallback) { _logger.LogDebug(fallback, "Skia DMD decode failed for {Path}", path); }
             _logger.LogWarning(ex, "Unable to render DMD image {Path}", path);
             return Array.Empty<byte>();
         }
+    }
+
+    public byte[] RenderEntryName(string label, int width, int height)
+    {
+        using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.Clear(Color.Black);
+        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SingleBitPerPixelGridFit;
+        if (!string.IsNullOrWhiteSpace(label))
+        {
+            using var font = FitFont(graphics, label, FontFamily.GenericSansSerif, FontStyle.Bold,
+                Math.Max(1, width - 4), Math.Max(8, height * 0.72f), 5);
+            using var brush = new SolidBrush(Color.Gold);
+            using var format = new StringFormat { Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter,
+                FormatFlags = StringFormatFlags.NoWrap };
+            graphics.DrawString(label, font, brush, new RectangleF(2, 0, Math.Max(1, width - 4), height), format);
+        }
+        return ToRgb24(bitmap);
     }
 
     public IReadOnlyList<(byte[] Pixels, int DelayMs)> RenderAnimation(string path, int width, int height)

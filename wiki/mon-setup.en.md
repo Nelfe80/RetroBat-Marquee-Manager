@@ -125,3 +125,17 @@ The **Hiscores** component shows the current game's leaderboard. Its options (in
 ## Under the hood
 
 The map and surfaces live in `state\surfaces.json` (physical positions will drive future cross-screen animations). A legacy `[Screens]` configuration converts automatically on first launch with identical behavior; an unplugged screen stays on the map, grayed, and recovers its settings when plugged back. If APIExpose restarts, every stream reconnects by itself after five seconds.
+
+## Release a screen to an external application (backglass)
+
+In **My setup**, select the Windows backglass screen. Under **Screen ownership
+during play**, keep MarqueeManager, release the screen for all systems, or
+release it only for selected systems. **Add pinball systems** fills in common
+Visual Pinball, Future Pinball, Pinball FX and Zaccaria IDs. Save the plan and
+restart MarqueeManager.
+
+During a matching game all MarqueeManager windows on that screen are hidden,
+so the original backglass can show. Returning to ES restores the windows
+according to their navigation state. Other screens and the physical DMD
+retain their independent settings. Existing installations keep the previous
+behavior by default.

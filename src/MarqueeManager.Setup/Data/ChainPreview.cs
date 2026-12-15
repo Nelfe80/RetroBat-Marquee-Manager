@@ -88,6 +88,7 @@ public static class ChainPreview
 
     private static string? UserFile(CompositionAssignments assignments, string category, string system, string rom)
     {
+        if (category == "dmd") return assignments.FindDmdUserFile(system, rom);
         var folder = assignments.UserFolder(category, system);
         if (!Directory.Exists(folder)) return null;
         var direct = Directory.EnumerateFiles(folder, Safe(rom) + ".*").FirstOrDefault();

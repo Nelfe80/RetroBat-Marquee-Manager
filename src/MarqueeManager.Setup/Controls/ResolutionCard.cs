@@ -157,7 +157,16 @@ public sealed class ResolutionCard : UserControl
         if (link.Kind == SourceKind.UserDrop)
         {
             // discoverability: tell the user exactly where to drop the file
-            var hint = Ui.MutedLabel(L.T("Déposez votre image ici : ", "Drop your image here: ") + MediaResolutionPreview.DropTarget(ctx));
+            var dmd = ctx.Category.Equals("dmd", StringComparison.OrdinalIgnoreCase) || ctx.Category.Equals("dmd-virtual", StringComparison.OrdinalIgnoreCase) || ctx.Category.Equals("dmd-physical", StringComparison.OrdinalIgnoreCase);
+            var hint = Ui.MutedLabel((dmd
+                ? L.T("Déposez une image, un GIF ou une vidéo ici : ", "Drop an image, GIF or video here: ")
+                : L.T("Déposez votre image ici : ", "Drop your image here: ")) + MediaResolutionPreview.DropTarget(ctx));
+            if (dmd && link.Present && link.Path != null)
+            {
+                var found = Ui.MutedLabel(L.T("Fichier trouvé : ", "Found file: ") + link.Path);
+                found.TextWrapping = TextWrapping.Wrap;
+                panel.Children.Add(found);
+            }
             hint.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(hint);
         }
@@ -231,7 +240,16 @@ public sealed class ResolutionCard : UserControl
         double boxH = Math.Floor(Math.Max(20, target.Height * scale));
 
         var canvas = new Canvas { Width = boxW, Height = boxH, ClipToBounds = true };
-        if (path is not null && fit is not null && System.IO.File.Exists(path))
+        if (path is not null && new[] { ".mp4", ".webm", ".mkv", ".avi", ".mov" }
+            .Contains(System.IO.Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+        {
+            var label = Ui.MutedLabel(L.T("Vidéo détectée", "Video detected"));
+            label.Width = boxW;
+            label.TextAlignment = TextAlignment.Center;
+            Canvas.SetTop(label, Math.Max(0, boxH / 2 - 9));
+            canvas.Children.Add(label);
+        }
+        else if (path is not null && fit is not null && System.IO.File.Exists(path))
         {
             try
             {

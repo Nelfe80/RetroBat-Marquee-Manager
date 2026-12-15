@@ -9,7 +9,7 @@
 ; ─────────────────────────────────────────────────────────────────────────────
 
 #define AppName "RetroBat Marquee Manager"
-#define AppVersion "2.10.1"
+#define AppVersion "2.10.2"
 #define AppExe "MarqueeManager.exe"
 
 [Setup]
