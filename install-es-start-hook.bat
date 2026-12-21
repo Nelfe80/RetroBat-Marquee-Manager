@@ -28,6 +28,11 @@ if errorlevel 1 (
   exit /b 1
 )
 
+for %%A in (start stop) do (
+  if not exist "%TARGET_DIR%\..\screensaver-%%A" mkdir "%TARGET_DIR%\..\screensaver-%%A"
+  copy /Y "%PLUGIN_DIR%.installer\scripts\screensaver-%%A\MarqueeManager-attract-%%A.bat" "%TARGET_DIR%\..\screensaver-%%A\" >nul
+  if errorlevel 1 exit /b 1
+)
 echo Installed MarqueeManager ES start hook:
 echo   %TARGET%
 echo.

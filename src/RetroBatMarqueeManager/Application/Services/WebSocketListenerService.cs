@@ -2343,6 +2343,7 @@ public sealed class WebSocketListenerService : BackgroundService
             _surfaces.SetInstrumentGame(Array.Empty<SemanticSignal>(), Array.Empty<SemanticReading>());
             CancelDeferredEffects();
             if (_pinballDmdActive) ReleasePinballDmd("game ended");
+            _dmd.SetGameRunning(false);
             // back to the frontend: sounds return, audible re-ignition
             _surfaces.SetLightingIngame(false);
             _surfaces.PowerCycleLighting();
@@ -2368,6 +2369,7 @@ public sealed class WebSocketListenerService : BackgroundService
         if (romSystem.Length == 0)
             romSystem = SystemFromPath(Text(Child(payload, "Running", "running", "Selected", "selected", "Game", "game"),
                 "GamePath", "gamePath", "Path", "path"));
+        _dmd.SetGameRunning(true);
         _displayScene = "ingame";
         _surfaces.SetDisplayScene("ingame", romSystem.Length > 0 ? romSystem : system);
         _presentation.MarkGameStarted();

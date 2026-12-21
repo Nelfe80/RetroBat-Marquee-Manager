@@ -8,7 +8,7 @@
 ; ─────────────────────────────────────────────────────────────────────────────
 
 #define AppName "RetroBat Marquee Manager"
-#define AppVersion "2.10.2"
+#define AppVersion "2.10.3"
 #define AppExe "MarqueeManager.exe"
 
 [Setup]
@@ -54,6 +54,10 @@ Source: "..\uninstall-es-start-hook.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.installer\scripts\start\MarqueeManager-start.bat"; DestDir: "{app}\.installer\scripts\start"; Flags: ignoreversion
 ; Le fichier installé et enregistré par Inno est également désinstallé par Inno.
 Source: "..\.installer\scripts\start\MarqueeManager-start.bat"; DestDir: "{code:GetHookDir}"; Tasks: eshook; Check: AppParentIsRetroBat; Flags: ignoreversion
+Source: "..\.installer\scripts\screensaver-start\MarqueeManager-attract-start.bat"; DestDir: "{app}\.installer\scripts\screensaver-start"; Flags: ignoreversion
+Source: "..\.installer\scripts\screensaver-start\MarqueeManager-attract-start.bat"; DestDir: "{code:GetScriptsDir}\screensaver-start"; Tasks: eshook; Check: AppParentIsRetroBat; Flags: ignoreversion
+Source: "..\.installer\scripts\screensaver-stop\MarqueeManager-attract-stop.bat"; DestDir: "{app}\.installer\scripts\screensaver-stop"; Flags: ignoreversion
+Source: "..\.installer\scripts\screensaver-stop\MarqueeManager-attract-stop.bat"; DestDir: "{code:GetScriptsDir}\screensaver-stop"; Tasks: eshook; Check: AppParentIsRetroBat; Flags: ignoreversion
 Source: "..\Resources\*"; DestDir: "{app}\Resources"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "\sprites\master\*,\lighting\*,*.bak,*.log,*.ps1,*.py"
 Source: "..\Resources\lighting\*"; DestDir: "{app}\Resources\lighting"; Flags: onlyifdoesntexist uninsneveruninstall recursesubdirs; Excludes: "*.bak,*.log"
 ; Les pilotes natifs sont restaurés depuis le bundle existant : ne jamais remplacer les pilotes
@@ -71,6 +75,8 @@ Name: "{app}\state"; Flags: uninsneveruninstall
 Name: "{app}\media"; Flags: uninsneveruninstall
 Name: "{app}\overrides"; Flags: uninsneveruninstall
 
+Name: "{app}\media\dmd\attract"; Flags: uninsneveruninstall
+
 [Run]
 Filename: "{app}\MarqueeManagerSetup.exe"; WorkingDir: "{app}"; Description: "Ouvrir Marquee Manager Setup maintenant"; Flags: postinstall nowait skipifsilent unchecked
 
@@ -79,13 +85,18 @@ Filename: "taskkill"; Parameters: "/f /im {#AppExe}"; Flags: runhidden; RunOnceI
 Filename: "taskkill"; Parameters: "/f /im MarqueeManagerSetup.exe"; Flags: runhidden; RunOnceId: "StopMarqueeSetup"
 
 [Code]
-function GetHookDir(Param: String): String;
+function GetScriptsDir(Param: String): String;
 var
   RetroBatRoot: String;
 begin
   RetroBatRoot := ExtractFilePath(RemoveBackslashUnlessRoot(
     ExtractFilePath(RemoveBackslashUnlessRoot(ExpandConstant('{app}')))));
-  Result := AddBackslash(RetroBatRoot) + 'emulationstation\.emulationstation\scripts\start';
+  Result := AddBackslash(RetroBatRoot) + 'emulationstation\.emulationstation\scripts';
+end;
+
+function GetHookDir(Param: String): String;
+begin
+  Result := GetScriptsDir(Param) + '\start';
 end;
 
 // APIExpose (dossier frère) est requis : on ne le bundle pas (dossier complet +

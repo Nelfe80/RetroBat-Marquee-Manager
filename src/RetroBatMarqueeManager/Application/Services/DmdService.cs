@@ -23,7 +23,7 @@ public sealed class DmdService : IDmdService
     private string? _baseFallbackLabel;
     private string? _textBackgroundMedia;
     private byte[]? _layoutFrame;
-    private bool _externalControl;
+    private volatile bool _externalControl;
     private bool _initialized;
     private bool _nativeOpen;
     private bool _stopped;
@@ -73,6 +73,12 @@ public sealed class DmdService : IDmdService
             _nativeOpen = _initialized;
         }
         if (!_initialized) _logger.LogWarning("Native DMD unavailable; private dmdext fallback remains available for media playback.");
+        var options = DmdAttract.Read((key, fallback) => _config.GetValue("DMDAttract", key, fallback));
+        if (options.Enabled)
+        {
+            _request = Path.GetFullPath(@"..\..\emulationstation\.emulationstation\scripts\MarqueeManager.attract", _config.BaseDirectory);
+            _ = WatchAttractAsync(options, _request, _lifetime.Token);
+        }
         _notificationWorker = Task.Run(() => RunNotificationsAsync(_lifetime.Token), _lifetime.Token);
         _rotationWorker = Task.Run(() => RunPersistentRotationAsync(_lifetime.Token), _lifetime.Token);
         if (_config.DmdAsyncMediaPipeline)
@@ -154,7 +160,7 @@ public sealed class DmdService : IDmdService
                 await Task.Delay(1000, cancellationToken);
                 var now = SerialPorts();
                 // a pinball owns the panel, or dmdext is playing a video on it: not ours to judge
-                if (_externalControl || _stopped || _ownedDmdExt != null)
+                if (_resuming || _externalControl || _stopped || _ownedDmdExt != null)
                 {
                     known = now;
                     continue;
@@ -179,7 +185,7 @@ public sealed class DmdService : IDmdService
 
                 // let the firmware boot before knocking
                 await Task.Delay(1500, cancellationToken);
-                if (_externalControl || _stopped) continue;
+                if (_resuming || _externalControl || _stopped || _nativeOpen) continue;
                 _logger.LogInformation("A serial port appeared; looking for the DMD.");
                 try
                 {
@@ -322,6 +328,7 @@ public sealed class DmdService : IDmdService
     {
         lock (_sync)
         {
+            if (_attractActive || (!_inGame && _request != null && File.Exists(_request))) return Task.CompletedTask;
             _baseMedia = !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? path : null;
             _baseFallbackLabel = fallbackLabel ?? "";
             _textBackgroundMedia = !string.IsNullOrWhiteSpace(textBackgroundPath) && File.Exists(textBackgroundPath)
@@ -380,7 +387,12 @@ public sealed class DmdService : IDmdService
 
     public Task ShowNotificationAsync(string owner, string title, string detail, string? badgePath, int durationMs, int priority, CancellationToken cancellationToken = default)
     {
-        if (!_config.DmdEnabled || _externalControl || cancellationToken.IsCancellationRequested) return Task.CompletedTask;
+        lock (_nativeRenderSync) return RenderCurrent(cancellationToken, inlineMedia);
+    }
+
+    private Task RenderCurrent(CancellationToken cancellationToken, bool inlineMedia)
+    {
+        if (!_config.DmdEnabled || _stopped || _resuming || _externalControl || cancellationToken.IsCancellationRequested) return Task.CompletedTask;
         return _notifications.Writer.WriteAsync(new Notification(owner, title, detail, badgePath, Math.Max(250, durationMs), priority), cancellationToken).AsTask();
     }
 
@@ -394,7 +406,7 @@ public sealed class DmdService : IDmdService
 
     public void SetLayoutFrame(byte[] pixels)
     {
-        if (_externalControl) return;
+        if (_externalControl || _attractActive) return;
         lock (_sync) _layoutFrame = pixels.Length == 0 ? null : pixels.ToArray();
         // latest-wins, single render in flight: high-frequency pushes (lighting
         // mirror) must never pile up concurrent renders on the native device
@@ -407,10 +419,115 @@ public sealed class DmdService : IDmdService
         });
     }
 
+    private bool _pinball;
+    private volatile bool _inGame;
+    private volatile bool _attractActive;
+    private string? _slide;
+    private int _ownershipVersion;
+    private Task? _animation;
+    private string? _request;
+
+    public void SetGameRunning(bool running)
+    {
+        if (!_config.DmdEnabled) return;
+        lock (_nativeRenderSync)
+        {
+            _inGame = running;
+            if (running && _attractActive) ApplyAttract(false, null);
+            if (running || _stopped) return;
+            lock (_sync)
+            {
+                _layoutFrame = null;
+                _displayedMediaKey = null;
+            }
+            // ES may never re-select the same ROM after game-end.
+            StopOwnedPlayback();
+            _ = RenderTopAsync(_lifetime.Token);
+        }
+    }
+
+    private async Task WatchAttractAsync(DmdAttract options, string request, CancellationToken token)
+    {
+        var ready = request + ".ready";
+        string[] files = [];
+        int index = 0;
+        long next = 0;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                try
+                {
+                    bool requested = File.Exists(request) && !_inGame;
+                    if (!requested)
+                    {
+                        if (_attractActive) ApplyAttract(false, null);
+                        if (File.Exists(ready)) File.Delete(ready);
+                        next = 0;
+                        index = 0;
+                        files = [];
+                    }
+                    else if (options.External)
+                    {
+                        if (!_attractActive) ApplyAttract(true, null);
+                        if (_attractActive && !_pinball && !File.Exists(ready))
+                            File.WriteAllText(ready, "released");
+                    }
+                    else if (Environment.TickCount64 >= next)
+                    {
+                        if (index >= files.Length)
+                        {
+                            files = options.Playlist(_config.BaseDirectory);
+                            index = 0;
+                        }
+                        if (files.Length > 0) ApplyAttract(true, files[index++]);
+                        else if (_attractActive) ApplyAttract(false, null);
+                        next = Environment.TickCount64 + (files.Length == 0 ? 2000 : 1000L * options.Seconds);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    _logger.LogWarning(ex, "DMD attract path unavailable");
+                    ApplyAttract(false, null);
+                    await Task.Delay(2000, token);
+                }
+                await Task.Delay(80, token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private void ApplyAttract(bool active, string? slide)
+    {
+        lock (_nativeRenderSync)
+        {
+            if (_stopped || (active && (_inGame || _pinball))) return;
+            _attractActive = active;
+            _slide = slide;
+            lock (_sync) _displayedMediaKey = null;
+            UpdateOwnership();
+            if (!_externalControl && !_resuming) _ = RenderTopAsync(_lifetime.Token);
+        }
+    }
+
     public void SetExternalControl(bool active)
     {
+        lock (_nativeRenderSync)
+        {
+            _pinball = active;
+            UpdateOwnership();
+        }
+    }
+
+    private volatile bool _resuming;
+
+    private void UpdateOwnership()
+    {
+        bool active = DmdAttract.ReleasePanel(_pinball, _attractActive && _slide == null);
         if (_stopped || _externalControl == active) return;
         _externalControl = active;
+        int version = ++_ownershipVersion;
+        _resuming = !active;
         if (active)
         {
             _logger.LogInformation("DMD external control enabled; releasing private DMD device.");
@@ -424,30 +541,35 @@ public sealed class DmdService : IDmdService
             }
             return;
         }
-
-        _logger.LogInformation("DMD external control disabled; private DMD device will resume.");
-        _ = ResumePrivateDmdAsync(_lifetime.Token);
+        _ = ResumePrivateDmdAsync(version, _lifetime.Token);
     }
 
-    private async Task ResumePrivateDmdAsync(CancellationToken cancellationToken)
+    private async Task ResumePrivateDmdAsync(int version, CancellationToken token)
     {
         try
         {
-            await Task.Delay(2000, cancellationToken);
-            if (_externalControl || _stopped || !_wrapper.IsLoaded) return;
-            var opened = _wrapper.Open();
-            if (opened < 0)
+            // Let the external reader close COM. Never reset a panel another process may still own.
+            foreach (int delay in new[] { 250, 500, 1000, 2000, 3000 })
             {
-                _logger.LogWarning("DMD reopen after external control failed; attempting one hardware reset.");
-                _wrapper.HwReset(string.IsNullOrWhiteSpace(_config.ZeDmdPort) ? null : _config.ZeDmdPort);
-                await Task.Delay(3000, cancellationToken);
-                opened = _wrapper.Open();
+                await Task.Delay(delay, token);
+                lock (_nativeRenderSync)
+                {
+                    if (version != _ownershipVersion || _stopped || _externalControl) return;
+                    if (_wrapper.IsLoaded && !_nativeOpen && _wrapper.Open() < 0) continue;
+                    _nativeOpen = _wrapper.IsLoaded;
+                    _resuming = false;
+                    _ = RenderTopAsync(token);
+                    return;
+                }
             }
-            _nativeOpen = opened >= 0;
-            if (_nativeOpen) await RenderTopAsync(cancellationToken);
-            else _logger.LogWarning("DMD reopen after external control failed.");
+            _logger.LogWarning("DMD reopen failed after external control.");
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            lock (_nativeRenderSync)
+                if (version == _ownershipVersion) _resuming = false;
+        }
     }
 
     private async Task RunNotificationsAsync(CancellationToken cancellationToken)
@@ -458,6 +580,9 @@ public sealed class DmdService : IDmdService
             {
                 try
                 {
+                    lock (_nativeRenderSync)
+                    {
+                    if (_stopped || _externalControl || _attractActive || _resuming) continue;
                     StopOwnedPlayback();
                     string? background;
                     string[] statusBadges;
@@ -470,6 +595,7 @@ public sealed class DmdService : IDmdService
                     }
                     if (_nativeOpen)
                         RenderPixels(_renderer.RenderText(item.Title, item.Detail, item.BadgePath, _config.DmdWidth, _config.DmdHeight, background, statusBadges));
+                    }
                     await Task.Delay(item.DurationMs, cancellationToken);
                 }
                 finally
@@ -524,14 +650,14 @@ public sealed class DmdService : IDmdService
         TimeSpan defer = TimeSpan.Zero;
         lock (_sync)
         {
-            if (_notificationActive) return Task.CompletedTask;
+            if (_notificationActive && _slide == null) return Task.CompletedTask;
             var now = DateTime.UtcNow;
-            content = SelectPersistentContent(now);
-            media = _baseMedia;
+            content = _slide == null ? SelectPersistentContent(now) : null;
+            media = _slide ?? _baseMedia;
             fallbackLabel = _baseFallbackLabel;
             textBackground = _textBackgroundMedia;
             statusBadges = _statusBadges.ToArray();
-            layout = _layoutFrame;
+            layout = _slide == null ? _layoutFrame : null;
             if (content != null &&
                 !string.IsNullOrWhiteSpace(_displayedPersistentOwner) &&
                 !string.Equals(_displayedPersistentOwner, content.Owner, StringComparison.OrdinalIgnoreCase))
@@ -676,7 +802,10 @@ public sealed class DmdService : IDmdService
         if (_config.DmdAsyncMediaPipeline && key != null)
         {
             lock (_sync)
-                if (string.Equals(key, _displayedMediaKey, StringComparison.Ordinal)) return Task.CompletedTask;
+                if (DmdAttract.CanReuse(_displayedMediaKey, key,
+                    string.Equals(Path.GetExtension(path), ".gif", StringComparison.OrdinalIgnoreCase),
+                    _animation is { IsCompleted: false } && _mediaCancellation is { IsCancellationRequested: false }))
+                    return Task.CompletedTask;
         }
         StopOwnedPlayback();
         if (string.IsNullOrWhiteSpace(path))
@@ -703,17 +832,20 @@ public sealed class DmdService : IDmdService
                 RenderFallback(fallbackLabel, key);
                 return Task.CompletedTask;
             }
-            _mediaCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+            _mediaCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             var token = _mediaCancellation.Token;
-            _ = Task.Run(async () =>
+            _animation = Task.Run(async () =>
             {
                 try
                 {
                     while (!token.IsCancellationRequested)
                         foreach (var frame in frames)
                         {
-                            token.ThrowIfCancellationRequested();
-                            RenderPixels(frame.Pixels);
+                            lock (_nativeRenderSync)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                RenderPixels(frame.Pixels);
+                            }
                             await Task.Delay(frame.DelayMs, token);
                         }
                 }
@@ -791,6 +923,7 @@ public sealed class DmdService : IDmdService
 
     private void StopOwnedPlayback(bool reopenNative = true)
     {
+        _animation = null;
         _mediaCancellation?.Cancel();
         _mediaCancellation?.Dispose();
         _mediaCancellation = null;
@@ -810,6 +943,11 @@ public sealed class DmdService : IDmdService
     }
 
     public void Stop()
+    {
+        lock (_nativeRenderSync) StopLocked();
+    }
+
+    private void StopLocked()
     {
         if (_stopped) return;
         _stopped = true;

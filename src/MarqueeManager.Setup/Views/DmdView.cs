@@ -40,6 +40,11 @@ public sealed class DmdView : UserControl
     private readonly TextBox _minRefresh;
     private readonly TextBox _minBlockMs;
     private readonly TextBox _activeSystems;
+    private readonly CheckBox _attractEnabled;
+    private readonly ComboBox _attractMode;
+    private readonly TextBox _attractPath;
+    private readonly TextBox _attractSeconds;
+    private readonly CheckBox _attractRandom;
     private Process? _testProcess;
 
     public DmdView(string pluginRoot)
@@ -196,6 +201,43 @@ public sealed class DmdView : UserControl
 
         page.Children.Add(Ui.Card(settings));
 
+        page.Children.Add(Ui.SectionHeader(L.T("Économiseur d’écran EmulationStation", "EmulationStation screensaver")));
+        var attract = new StackPanel();
+        _attractEnabled = Ui.CheckBox(L.T("Activer le mode attract", "Enable attract mode"), ini.GetBool("DMDAttract", "Enabled", false));
+        attract.Children.Add(_attractEnabled);
+        _attractMode = Ui.ComboBox(320);
+        _attractMode.Items.Add(L.T("Natif • conserver le port USB", "Native • keep USB open"));
+        _attractMode.Items.Add(L.T("Externe • libérer le DMD", "External • release the DMD"));
+        _attractMode.SelectedIndex = ini.Get("DMDAttract", "Mode", "Native").Equals("External", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        attract.Children.Add(Ui.Row(L.T("Mode", "Mode"), _attractMode));
+        var native = new StackPanel();
+        _attractPath = Ui.TextBox(ini.Get("DMDAttract", "MediaPath", @"media\dmd\attract"), 360);
+        native.Children.Add(Ui.Row(L.T("Dossier GIF, PNG, JPG", "GIF, PNG, JPG folder"), _attractPath));
+        native.Children.Add(Ui.Button(L.T("Ouvrir le dossier", "Open folder"), (_, _) =>
+        {
+            try { OpenMediaFolder(Path.GetFullPath(_attractPath.Text.Trim(), _pluginRoot)); }
+            catch (Exception ex) { _status.Text = ex.Message; }
+        }));
+        _attractSeconds = Ui.TextBox(ini.Get("DMDAttract", "Duration", "10"), 80);
+        native.Children.Add(Ui.Row(L.T("Secondes par média", "Seconds per item"), _attractSeconds));
+        _attractRandom = Ui.CheckBox(L.T("Ordre aléatoire", "Shuffle"), ini.GetBool("DMDAttract", "Random", true));
+        native.Children.Add(_attractRandom);
+        attract.Children.Add(native);
+        var external = Ui.MutedLabel(L.T(
+            "Le lecteur externe doit attendre scripts\\MarqueeManager.attract.ready et s’arrêter à la sortie. Ne fermez plus MarqueeManager.",
+            "Wait for scripts\\MarqueeManager.attract.ready before starting your player. Stop it on exit. Keep MarqueeManager running."));
+        attract.Children.Add(external);
+        void UpdateMode()
+        {
+            native.Visibility = _attractMode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+            external.Visibility = _attractMode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        _attractMode.SelectionChanged += (_, _) => UpdateMode();
+        UpdateMode();
+        attract.Children.Add(Ui.MutedLabel(L.T("Nécessite le DMD physique et les scripts ES de la 2.10.3. Redémarrez MarqueeManager après enregistrement.",
+            "Requires physical DMD and 2.10.3 ES scripts. Restart MarqueeManager after saving.")));
+        page.Children.Add(Ui.Card(attract));
+
         // actions
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 6) };
         actions.Children.Add(Ui.Button(L.T("Enregistrer dans config.ini", "Save to config.ini"), OnSave, primary: true));
@@ -228,9 +270,21 @@ public sealed class DmdView : UserControl
             return;
         }
 
+        if (_attractEnabled.IsChecked == true && _attractMode.SelectedIndex == 0 &&
+            (!int.TryParse(_attractSeconds.Text, out int duration) || duration is < 1 or > 3600 || string.IsNullOrWhiteSpace(_attractPath.Text)))
+        {
+            _status.Text = L.T("Indiquez un dossier et une durée de 1 à 3600 secondes.", "Enter a folder and 1 to 3600 seconds.");
+            return;
+        }
+
         var resolution = ((string)((ComboBoxItem)_resolution.SelectedItem).Tag).Split('x');
 
         var ini = IniFile.Load(PluginPaths.ConfigPath(_pluginRoot));
+        ini.Set("DMDAttract", "Enabled", (_attractEnabled.IsChecked == true).ToString().ToLowerInvariant());
+        ini.Set("DMDAttract", "Mode", _attractMode.SelectedIndex == 1 ? "External" : "Native");
+        ini.Set("DMDAttract", "Duration", _attractSeconds.Text.Trim());
+        ini.Set("DMDAttract", "MediaPath", _attractPath.Text.Trim());
+        ini.Set("DMDAttract", "Random", (_attractRandom.IsChecked == true).ToString().ToLowerInvariant());
         ini.Set("DMD", "Enabled", (_enabled.IsChecked == true).ToString().ToLowerInvariant());
         ini.Set("DMD", "Model", (string)((ComboBoxItem)_model.SelectedItem).Tag);
         ini.Set("DMD", "Width", resolution[0]);

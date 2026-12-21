@@ -1,6 +1,9 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 
+if exist "%~dp0..\MarqueeManager.attract" del /q "%~dp0..\MarqueeManager.attract"
+if exist "%~dp0..\MarqueeManager.attract.ready" del /q "%~dp0..\MarqueeManager.attract.ready"
+
 rem EmulationStation start hook for MarqueeManager.
 rem This script is intended to be copied to:
 rem   emulationstation\.emulationstation\scripts\start\MarqueeManager-start.bat

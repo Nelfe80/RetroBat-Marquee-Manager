@@ -135,6 +135,7 @@ public interface IDmdService : IDisposable
     void SetStatusBadges(IReadOnlyList<string> badgePaths);
     void SetLayoutFrame(byte[] pixels);
     void ClearOwner(string owner);
+    void SetGameRunning(bool running) { }
     void SetExternalControl(bool active);
     void Stop();
 }

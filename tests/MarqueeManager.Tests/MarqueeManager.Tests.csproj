@@ -22,6 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\RetroBatMarqueeManager\Application\Services\DmdAttract.cs" Link="Linked\DmdAttract.cs" />
     <!-- The instruction card catalog is pure logic living in the WPF runtime, which a
          net8.0 test project cannot reference. Compiling the file itself is what lets it
          be tested at all - and it is written dependency-free precisely for that. -->

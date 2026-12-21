@@ -22,7 +22,13 @@ try {
     if (!(Test-Path $hook)) { throw 'ES hook was not installed.' }
     if (!(Select-String -Path (Join-Path $app 'config.ini') -Pattern '^Enabled=false' -Quiet)) { throw 'Fresh DMD must start disabled.' }
     # Preserve real per-machine locations, and ensure the hook does not alter APIExpose.
-    $protected = @('config.ini','state\surfaces.json','media\dmd\user\mame\test.gif','media\dmds\user\mame\legacy.gif','overrides\lighting\test.json','tools\dmd\DmdDevice.ini','Resources\lighting\bulbs.xml')
+    $scripts = Join-Path $root 'emulationstation\.emulationstation\scripts'
+    $marker = Join-Path $scripts 'MarqueeManager.attract'
+    & (Join-Path $scripts 'screensaver-start\MarqueeManager-attract-start.bat')
+    if (!(Test-Path $marker)) { throw 'Attract hook did not start.' }
+    & (Join-Path $scripts 'screensaver-stop\MarqueeManager-attract-stop.bat')
+    if (Test-Path $marker) { throw 'Attract hook did not stop.' }
+    $protected = @('media\dmd\attract\test.gif','config.ini','state\surfaces.json','media\dmd\user\mame\test.gif','media\dmds\user\mame\legacy.gif','overrides\lighting\test.json','tools\dmd\DmdDevice.ini','Resources\lighting\bulbs.xml')
     $hashes = @{}
     foreach ($file in $protected) {
         $path = Join-Path $app $file
@@ -37,7 +43,7 @@ try {
     }
     if (!(Test-Path $hook)) { throw 'Upgrade lost ES hook.' }
     if ((Get-Item (Join-Path $api 'RetroBat.Api.exe')).Length -ne 0) { throw 'APIExpose was modified.' }
-    Write-Host 'PASS: fresh install, hook, DMD runtime, upgrade: all seven protected files unchanged.'
+    Write-Host 'PASS: fresh install, hook, DMD runtime, upgrade: all eight protected files unchanged.'
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
