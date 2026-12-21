@@ -108,6 +108,39 @@ public sealed class DmdUserMediaTests : IDisposable
         Assert.Equal("generated.png", SurfaceVisual.OwnDmd(null, null, "generated.png", null, new(null, "wheel.webp", null)));
     }
 
+    [Theory]
+    [InlineData("ps3", ".ps3")]
+    [InlineData("psvita", ".psvita")]
+    [InlineData("psvita", ".vita")]
+    public void Folder_games_use_the_same_stem_with_or_without_a_trailing_separator(string system, string extension)
+    {
+        const string stem = "Game.II [BLES01047]";
+        var package = Path.Combine(_root, "roms", system, stem + extension);
+        Directory.CreateDirectory(package);
+        var legacy = Make("roms", system, "images", stem + extension + "-marquee.png");
+        Assert.Equal(legacy, RomVisualLookup.Find(package + "/").Marquee);
+        var canonical = Make("roms", system, "images", stem + "-marquee.png");
+        foreach (var suffix in new[] { "", "/", "\\" })
+        {
+            Assert.Equal(stem, RomVisualLookup.Stem(package + suffix));
+            Assert.Equal(canonical, RomVisualLookup.Find(package + suffix).Marquee);
+        }
+    }
+
+    [Fact]
+    public void Package_can_have_a_conventional_wheel_and_an_explicit_gamelist_marquee()
+    {
+        var path = Path.Combine(_root, "roms", "ps3", "Game.ps3");
+        Directory.CreateDirectory(path);
+        var wheel = Make("roms", "ps3", "images", "Game-wheel.png");
+        var art = Make("roms", "ps3", "images", "custom.png");
+        File.WriteAllText(Make("roms", "ps3", "gamelist.xml"),
+            "<gameList><game><path>./Game.ps3/</path><marquee>./images/custom.png</marquee></game></gameList>");
+        var found = RomVisualLookup.Find(path);
+        Assert.Equal(art, found.Marquee);
+        Assert.Equal(wheel, found.Wheel);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, true);

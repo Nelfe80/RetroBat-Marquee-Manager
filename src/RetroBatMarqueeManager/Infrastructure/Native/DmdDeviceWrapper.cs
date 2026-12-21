@@ -410,8 +410,8 @@ namespace RetroBatMarqueeManager.Infrastructure.Native
         {
             if (!IsLoaded || _render == null) return;
             var pin = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+            // The service owns recovery even when COM remains enumerated.
             try { _render(width, height, pin.AddrOfPinnedObject()); }
-            catch { }
             finally { pin.Free(); }
         }
 

@@ -1,3 +1,4 @@
+using RomLookup = MarqueeManager.Compositions.Core.Resolution.RomVisualLookup;
 using System.Net.Http;
 using System.Net.WebSockets;
 using System.Text;
@@ -985,6 +986,15 @@ public sealed class WebSocketListenerService : BackgroundService
         var selection = Child(payload, "Selection", "selection");
         var systemScope = Text(selection, "Scope", "scope").Equals("system", StringComparison.OrdinalIgnoreCase);
 
+        var gamePath = Text(selection, "GamePath", "gamePath");
+        var ownAssets = systemScope ? GameAssetVisuals.None : ReadGameAssets(payload);
+        var packageMedia = !systemScope && RomLookup.IsPackage(gamePath) &&
+            ownAssets.Marquee == null && OwnMediaPath(media, "Marquee") == null
+            ? RomLookup.Find(gamePath) : null;
+        if (packageMedia != null)
+            ownAssets = ownAssets with { Marquee = packageMedia.Marquee, Wheel = ownAssets.Wheel ?? packageMedia.Wheel,
+                Logo = ownAssets.Logo ?? packageMedia.Logo };
+
         // remember the snapshot kinds: template renders and component feeds use them
         lock (_lastMarqueeKinds)
         {
@@ -1007,6 +1017,7 @@ public sealed class WebSocketListenerService : BackgroundService
             _lastMarqueeKinds["screenmarquee-small"] = MediaPath(media, "ScreenMarqueeSmall");
             _lastMarqueeKinds["topper"] = MediaPath(media, "Topper");
             ReadAssetTables(payload, _lastMarqueeKinds);
+            if (packageMedia?.Marquee != null) _lastMarqueeKinds["marquee"] = packageMedia.Marquee;
         }
         // a marquee prints the game's name, its genre, its description: the text has to
         // be here BEFORE the gabarit renders, not on a stream that arrives afterwards
@@ -1033,7 +1044,6 @@ public sealed class WebSocketListenerService : BackgroundService
         // own priority (marquee > generated > logo) stays the last resort
         // what the GAME owns in the Assets table, read from the payload itself: _lastMarqueeKinds
         // mixes the legacy block and the table under the same keys
-        var ownAssets = systemScope ? GameAssetVisuals.None : ReadGameAssets(payload);
         var chained = _compositionChains.Resolve("marquee", resolveMeta, systemScope, SnapshotKind);
         var marquee = chained
                       ?? SurfaceVisual.Marquee(!systemScope,
@@ -1127,7 +1137,6 @@ public sealed class WebSocketListenerService : BackgroundService
 
         // Use the actual snapshot identity, not a possibly older frontend event on
         // another websocket. A ROM selected in a collection still has its own folder.
-        var gamePath = Text(selection, "GamePath", "gamePath");
         var dmdSystem = SystemFromPath(gamePath);
         if (dmdSystem.Length == 0) dmdSystem = Text(selection, "FrontendSystem", "frontendSystem");
         if (dmdSystem.Length == 0) dmdSystem = resolveMeta?.System ?? "";
@@ -1141,7 +1150,7 @@ public sealed class WebSocketListenerService : BackgroundService
             SurfaceVisual.OwnDmd(gameAnimation, gameStill, gameGenerated, gameLogo, ownAssets) == null &&
             _compositionChains.UserDropFile("dmd", dmdMeta, false) == null)
         {
-            var local = MarqueeManager.Compositions.Core.Resolution.RomVisualLookup.Find(gamePath);
+            var local = packageMedia ?? RomLookup.Find(gamePath);
             ownAssets = new GameAssetVisuals(ownAssets.Marquee ?? local.Marquee,
                 ownAssets.Wheel ?? local.Wheel, ownAssets.Logo ?? local.Logo,
                 ownAssets.DmdStill, ownAssets.DmdGenerated);
@@ -1429,7 +1438,8 @@ public sealed class WebSocketListenerService : BackgroundService
         var gameName = Text(selection, "GameName", "gameName", "Name", "name");
         var system = Text(selection, "System", "system");
         var gamePath = Text(selection, "GamePath", "gamePath");
-        var rom = gamePath.Length > 0 ? Path.GetFileNameWithoutExtension(gamePath) : Text(selection, "Game", "game");
+        var rom = gamePath.Length > 0 ? RomLookup.Stem(gamePath) : Text(selection, "Game", "game");
+        if (gamePath.Length == 0 && RomLookup.IsPackage(rom)) rom = RomLookup.Stem(rom);
         var genre = Text(selection, "Genre", "genre");
         var genreIds = Text(selection, "Genres", "genres");
         // APIExpose publishes the genre with the entry's text fields, not in Selection:
@@ -2586,14 +2596,14 @@ public sealed class WebSocketListenerService : BackgroundService
     private string ExtractRom(JsonElement payload)
     {
         var direct = Text(payload, "Rom", "rom", "MachineName", "machineName");
-        if (direct.Length > 0) return Path.GetFileNameWithoutExtension(direct);
+        if (direct.Length > 0) return RomLookup.Stem(direct);
         foreach (var name in new[] { "Selection", "selection", "Running", "running" })
         {
             var child = Child(payload, name);
             var longName = Text(child, "LongName", "longName");
-            if (longName.Length > 0) return longName;
+            if (longName.Length > 0) return RomLookup.IsPackage(longName) ? RomLookup.Stem(longName) : longName;
             var path = Text(child, "GamePath", "gamePath");
-            if (path.Length > 0) return Path.GetFileNameWithoutExtension(path);
+            if (path.Length > 0) return RomLookup.Stem(path);
         }
         var context = Child(payload, "Context", "context");
         var selected = Child(context, "Selected", "selected");
@@ -2603,7 +2613,7 @@ public sealed class WebSocketListenerService : BackgroundService
             selected = Child(ui, "Selected", "selected");
         }
         var selectedPath = Text(selected, "GamePath", "gamePath");
-        if (selectedPath.Length > 0) return Path.GetFileNameWithoutExtension(selectedPath);
+        if (selectedPath.Length > 0) return RomLookup.Stem(selectedPath);
         return string.Empty;
     }
 
@@ -2652,7 +2662,7 @@ public sealed class WebSocketListenerService : BackgroundService
         => value.Trim().Trim('"').ToLowerInvariant();
 
     private static string NormalizeRom(string value)
-        => string.IsNullOrWhiteSpace(value) ? string.Empty : Path.GetFileNameWithoutExtension(value.Trim().Trim('"')).ToLowerInvariant();
+        => string.IsNullOrWhiteSpace(value) ? string.Empty : RomLookup.Stem(value).ToLowerInvariant();
 
     /// <summary>
     /// Reads the canonical asset tables APIExpose now publishes alongside the legacy

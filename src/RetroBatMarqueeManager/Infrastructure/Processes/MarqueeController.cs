@@ -15,6 +15,7 @@ public sealed class MarqueeController : IDisposable
     // and closes windows as screens come and go.
     private volatile Dictionary<string, List<MarqueeWindow>> _windows = new(StringComparer.OrdinalIgnoreCase);
     // WPF thread only: which screen each window was opened on.
+    private readonly ScreenBinding _bindings = new();
     private readonly Dictionary<MarqueeWindow, int> _windowScreens = new();
     private IReadOnlyDictionary<int, ScreenReleasePolicy> _releasePolicies = new Dictionary<int, ScreenReleasePolicy>();
     private LightingSurfaceOptions? _lightingOptions;
@@ -59,6 +60,7 @@ public sealed class MarqueeController : IDisposable
         try
         {
             var screens = System.Windows.Forms.Screen.AllScreens;
+            _bindings.Observe(screens.Select(s => s.DeviceName).ToArray());
             for (var i = 0; i < screens.Length; i++)
                 _logger.LogInformation("Detected screen {Index}: {DeviceName}, Primary={Primary}, Bounds={Bounds}, WorkingArea={WorkingArea}",
                     i, screens[i].DeviceName, screens[i].Primary, screens[i].Bounds, screens[i].WorkingArea);
@@ -145,7 +147,7 @@ public sealed class MarqueeController : IDisposable
             // here: its surface stayed without a window (or its window stayed on a
             // screen that had gone) until MarqueeManager was restarted. Windows fires
             // this several times per change, so the work waits for the dust to settle.
-            _screenChangeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+            _screenChangeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
             _screenChangeTimer.Tick += (_, _) =>
             {
                 _screenChangeTimer!.Stop();
@@ -193,6 +195,7 @@ public sealed class MarqueeController : IDisposable
             surface,
             effects);
 
+        window.TargetDevice = _bindings.Name(screen);
         var next = new Dictionary<string, List<MarqueeWindow>>(_windows, StringComparer.OrdinalIgnoreCase);
         next[surface.Id] = next.TryGetValue(surface.Id, out var current)
             ? new List<MarqueeWindow>(current) { window }
@@ -239,13 +242,17 @@ public sealed class MarqueeController : IDisposable
             _logger.LogInformation("Detected screen {Index}: {DeviceName}, Primary={Primary}, Bounds={Bounds}",
                 i, screens[i].DeviceName, screens[i].Primary, screens[i].Bounds);
 
+        var devices = screens.Select(s => s.DeviceName).ToArray();
+        _bindings.Observe(devices);
+        bool Available(int index) => _bindings.Name(index) is { } name &&
+            ScreenBinding.Resolve(index, name, devices) >= 0;
         var unmanaged = _config.GetUnmanagedScreenIndices();
         foreach (var (window, screen) in _windowScreens.ToArray())
         {
-            if (screen >= 0 && screen < screens.Length && !unmanaged.Contains(screen))
+            if (Available(screen) && !unmanaged.Contains(screen))
             {
-                window.Reposition();
                 ApplyWindowScene(window, screen, _displayContext);
+                if (window.IsVisible) window.Reposition();
                 continue;
             }
 
@@ -267,7 +274,7 @@ public sealed class MarqueeController : IDisposable
             if (surface.Category.Equals("dmd-physical", StringComparison.OrdinalIgnoreCase)) continue;
             foreach (var screen in surface.Screens)
             {
-                if (screen < 0 || screen >= screens.Length || unmanaged.Contains(screen)) continue;
+                if (!Available(screen) || unmanaged.Contains(screen)) continue;
                 var open = _windows.TryGetValue(surface.Id, out var list)
                            && list.Any(candidate => _windowScreens.TryGetValue(candidate, out var at) && at == screen);
                 if (!open) OpenWindow(surface, screen);
@@ -784,7 +791,10 @@ public sealed class MarqueeController : IDisposable
     /// <summary>Display state switch, broadcast to every surface.</summary>
     public void SetDisplayScene(string scene, string? system = null)
     {
+        var changed = !string.Equals(scene, _displayContext.Scene, StringComparison.OrdinalIgnoreCase);
         _displayContext = new(scene, system);
+        // Some emulators move top-level windows without a display settings event.
+        if (changed) OnDisplaySettingsChanged(null, EventArgs.Empty);
         // _windowScreens is WPF-thread owned. Read the latest atomic context when
         // dispatching, so a fast launch/end cannot replay an obsolete ownership.
         _uiDispatcher?.BeginInvoke(new Action(() =>

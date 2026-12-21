@@ -212,6 +212,8 @@ public sealed class GameIdentityIndex
             foreach (var game in element.EnumerateArray())
             {
                 var rom = Str(game, "rom", "Rom");
+                if (MarqueeManager.Compositions.Core.Resolution.RomVisualLookup.IsPackage(rom))
+                    rom = MarqueeManager.Compositions.Core.Resolution.RomVisualLookup.Stem(rom);
                 var name = Str(game, "name", "Name");
                 if (rom.Length > 0)
                     result.Add(new GameIdentity(rom, name.Length > 0 ? name : rom));

@@ -20,7 +20,15 @@ try {
         if (!(Test-Path (Join-Path $app $file))) { throw "Fresh install missing $file" }
     }
     if (!(Test-Path $hook)) { throw 'ES hook was not installed.' }
-    if (!(Select-String -Path (Join-Path $app 'config.ini') -Pattern '^Enabled=false' -Quiet)) { throw 'Fresh DMD must start disabled.' }
+    $version = ([xml](Get-Content (Join-Path $PSScriptRoot '..\Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+    foreach ($binary in @($Installer, (Join-Path $app 'MarqueeManager.exe'), (Join-Path $app 'MarqueeManagerSetup.exe'))) {
+        $info = (Get-Item -LiteralPath $binary).VersionInfo
+        if ("$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)" -ne $version) { throw "Version mismatch: $binary" }
+    }
+    $freshConfig = Get-Content -LiteralPath (Join-Path $app 'config.ini') -Raw
+    foreach ($section in @('DMD','DMDAttract')) {
+        if ($freshConfig -notmatch "(?im)^\[$section\]\s*Enabled=false\s*$") { throw "Fresh $section must start disabled." }
+    }
     # Preserve real per-machine locations, and ensure the hook does not alter APIExpose.
     $scripts = Join-Path $root 'emulationstation\.emulationstation\scripts'
     $marker = Join-Path $scripts 'MarqueeManager.attract'
@@ -28,22 +36,31 @@ try {
     if (!(Test-Path $marker)) { throw 'Attract hook did not start.' }
     & (Join-Path $scripts 'screensaver-stop\MarqueeManager-attract-stop.bat')
     if (Test-Path $marker) { throw 'Attract hook did not stop.' }
-    $protected = @('media\dmd\attract\test.gif','config.ini','state\surfaces.json','media\dmd\user\mame\test.gif','media\dmds\user\mame\legacy.gif','overrides\lighting\test.json','tools\dmd\DmdDevice.ini','Resources\lighting\bulbs.xml')
+    $protected = @('media\marquees\user\ps3\Game.II [BLES01047].png','media\marquees\user\psvita\Game.png','media\dmd\attract\test.gif','config.ini','state\surfaces.json','media\dmd\user\mame\test.gif','media\dmds\user\mame\legacy.gif','overrides\lighting\test.json','tools\dmd\DmdDevice.ini','Resources\lighting\bulbs.xml')
     $hashes = @{}
     foreach ($file in $protected) {
         $path = Join-Path $app $file
         New-Item -ItemType Directory -Force (Split-Path $path -Parent) | Out-Null
-        Set-Content -LiteralPath $path -Value "existing-user-data-$file"
-        $hashes[$file] = (Get-FileHash $path).Hash
+        $value = switch ($file) {
+            'config.ini' { "[Settings]`r`nConfigVersion=2`r`nCustomKey=keep`r`n[Screens]`r`nMarqueeScreen=1`r`n[DMD]`r`nEnabled=true`r`nModel=zedmd`r`nZeDmdPort=COM6`r`nActiveSystemsDMD=vpinball" }
+            'state\surfaces.json' { '{"surfaces":[{"id":"marquee","screens":[1]}]}' }
+            'tools\dmd\DmdDevice.ini' { "[zedmd]`r`nenabled=true`r`nport=COM6" }
+            default { "existing-user-data-$file" }
+        }
+        Set-Content -LiteralPath $path -Value $value
+        $hashes[$file] = (Get-FileHash -LiteralPath $path).Hash
     }
     Install 'upgrade'
     foreach ($file in $protected) {
         $path = Join-Path $app $file
-        if (!(Test-Path $path) -or (Get-FileHash $path).Hash -ne $hashes[$file]) { throw "Upgrade changed $file" }
+        if (!(Test-Path -LiteralPath $path) -or (Get-FileHash -LiteralPath $path).Hash -ne $hashes[$file]) { throw "Upgrade changed $file" }
     }
     if (!(Test-Path $hook)) { throw 'Upgrade lost ES hook.' }
     if ((Get-Item (Join-Path $api 'RetroBat.Api.exe')).Length -ne 0) { throw 'APIExpose was modified.' }
-    Write-Host 'PASS: fresh install, hook, DMD runtime, upgrade: all eight protected files unchanged.'
+    foreach ($action in @('start','stop')) {
+        if (!(Test-Path -LiteralPath (Join-Path $scripts "screensaver-$action\MarqueeManager-attract-$action.bat"))) { throw "Upgrade lost screensaver-$action" }
+    }
+    Write-Host "PASS: $version, fresh install, hooks, DMD runtime, upgrade: $($protected.Count) protected files unchanged."
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -544,12 +544,12 @@ public sealed class DmdService : IDmdService
         _ = ResumePrivateDmdAsync(version, fromAttract, _lifetime.Token);
     }
 
-    private async Task ResumePrivateDmdAsync(int version, bool fromAttract, CancellationToken token)
+    private async Task ResumePrivateDmdAsync(int version, bool avoidReset, CancellationToken token)
     {
         try
         {
             // Let the external reader close COM. Never reset a panel another process may still own.
-            var delays = fromAttract ? new[] { 250, 500, 1000, 2000, 3000 } : new[] { 2000, 3000 };
+            var delays = avoidReset ? new[] { 250, 500, 1000, 2000, 3000 } : new[] { 2000, 3000 };
             foreach (int delay in delays)
             {
                 await Task.Delay(delay, token);
@@ -559,11 +559,12 @@ public sealed class DmdService : IDmdService
                     if (_wrapper.IsLoaded && !_nativeOpen && _wrapper.Open() < 0)
                     {
                         // Retain the original pinball recovery sequence.
-                        if (!fromAttract && delay == 2000)
+                        if (!avoidReset && delay == 2000)
                             _wrapper.HwReset(string.IsNullOrWhiteSpace(_config.ZeDmdPort) ? null : _config.ZeDmdPort);
                         continue;
                     }
                     _nativeOpen = _wrapper.IsLoaded;
+                    lock (_sync) _displayedMediaKey = null;
                     _resuming = false;
                     _ = RenderTopAsync(token);
                     return;
@@ -866,7 +867,7 @@ public sealed class DmdService : IDmdService
                             lock (_nativeRenderSync)
                             {
                                 token.ThrowIfCancellationRequested();
-                                RenderPixels(frame.Pixels);
+                                if (!RenderPixels(frame.Pixels)) return;
                             }
                             await Task.Delay(frame.DelayMs, token);
                         }
@@ -880,8 +881,8 @@ public sealed class DmdService : IDmdService
         if (pixels.Length == 0) RenderFallback(fallbackLabel, key);
         else
         {
-            RenderPixels(pixels);
-            lock (_sync) _displayedMediaKey = key;
+            if (RenderPixels(pixels))
+                lock (_sync) _displayedMediaKey = key;
         }
         return Task.CompletedTask;
     }
@@ -889,25 +890,42 @@ public sealed class DmdService : IDmdService
     private void RenderFallback(string? label, string? key)
     {
         if (!_nativeOpen) return;
-        RenderPixels(_renderer.RenderEntryName(label ?? "", _config.DmdWidth, _config.DmdHeight));
-        lock (_sync) _displayedMediaKey = key;
+        if (RenderPixels(_renderer.RenderEntryName(label ?? "", _config.DmdWidth, _config.DmdHeight)))
+            lock (_sync) _displayedMediaKey = key;
     }
 
     private readonly object _nativeRenderSync = new();
+    private readonly MarqueeManager.Compositions.Core.Policy.DmdRetryBudget _retryBudget = new();
 
-    private void RenderPixels(byte[] pixels)
+    private bool RenderPixels(byte[] pixels)
     {
-        if (_externalControl || pixels.Length == 0 || !_wrapper.IsLoaded || !_nativeOpen) return;
-        try
+        lock (_nativeRenderSync)
         {
-            // the native DMD render is not reentrant: concurrent calls corrupt memory
-            lock (_nativeRenderSync)
+            if (_externalControl || _stopped || pixels.Length == 0 || !_wrapper.IsLoaded || !_nativeOpen) return false;
+            try
             {
-                if (!_nativeOpen) return;
                 _wrapper.Render((ushort)_config.DmdWidth, (ushort)_config.DmdHeight, pixels);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "DMD frame rendering failed on {Port}", _activePort ?? "?");
+                lock (_sync) _displayedMediaKey = null;
+                if (!IsUsbZeDmd || _ownedDmdExt != null) return false;
+                if (!_retryBudget.TryStart(Environment.TickCount64))
+                {
+                    _logger.LogWarning("ZeDMD recovery rate limited; leaving port open for next selection.");
+                    return false;
+                }
+                // The COM port can remain present after an I/O failure. Reuse
+                // the versioned resume path so an external handoff takes priority.
+                StopOwnedPlayback(reopenNative: false);
+                CloseNative();
+                _resuming = true;
+                _ = ResumePrivateDmdAsync(++_ownershipVersion, true, _lifetime.Token);
+                return false;
             }
         }
-        catch (Exception ex) { _logger.LogWarning(ex, "DMD frame rendering failed"); }
     }
 
     private bool StartOwnedDmdExt(string path)

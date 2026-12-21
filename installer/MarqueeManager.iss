@@ -15,6 +15,10 @@
 AppId={{7C2F0A10-1D3B-4E55-9AA1-MARQUEEMGR001}
 AppName={#AppName}
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.0
+VersionInfoProductVersion={#AppVersion}.0
+UsePreviousAppDir=yes
+UsePreviousTasks=yes
 AppPublisher=NelfeTech
 AppPublisherURL=https://www.nelfetech.com
 DefaultDirName={code:GetPluginInstallDir|MarqueeManager}
@@ -38,7 +42,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 french.SelectDirDesc=Choisissez le dossier plugins\MarqueeManager de VOTRE RetroBat (ex. D:\RetroBat\plugins\MarqueeManager).
 
 [Tasks]
-Name: "eshook"; Description: "Démarrer Marquee Manager avec RetroBat (hook EmulationStation)"; Flags: checkedonce
+Name: "eshook"; Description: "Installer les scripts EmulationStation (démarrage et économiseur d’écran)"; Flags: checkedonce
 
 [Files]
 ; Liste positive : aucun état local, override, secret, média personnel ou outil de développement.
@@ -75,6 +79,7 @@ Name: "{app}\state"; Flags: uninsneveruninstall
 Name: "{app}\media"; Flags: uninsneveruninstall
 Name: "{app}\overrides"; Flags: uninsneveruninstall
 
+Name: "{app}\media\dmd\user"; Flags: uninsneveruninstall
 Name: "{app}\media\dmd\attract"; Flags: uninsneveruninstall
 
 [Run]

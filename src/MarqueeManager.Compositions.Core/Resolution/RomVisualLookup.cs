@@ -16,11 +16,22 @@ public static class RomVisualLookup
     private static readonly string[] ImageExt = { ".png", ".jpg", ".jpeg", ".webp", ".gif" };
     private static readonly string[] AnimationExt = { ".gif", ".mp4", ".webm", ".mkv", ".avi", ".mov" };
 
+    public static string CleanPath(string path)
+        => path.Trim().Trim('"').TrimEnd('/', '\\');
+
+    public static bool IsPackage(string path)
+        => Path.GetExtension(CleanPath(path)).ToLowerInvariant() is ".ps3" or ".psvita" or ".vita";
+
+    public static string Stem(string path)
+        => Path.GetFileNameWithoutExtension(CleanPath(path).Replace('\\', '/'));
+
     public static Visuals Find(string? gamePath)
     {
-        if (string.IsNullOrWhiteSpace(gamePath) || !Path.IsPathRooted(gamePath)) return new();
+        if (string.IsNullOrWhiteSpace(gamePath)) return new();
+        gamePath = CleanPath(gamePath);
+        if (!Path.IsPathFullyQualified(gamePath)) return new();
         var directory = Path.GetDirectoryName(gamePath);
-        var rom = Path.GetFileNameWithoutExtension(gamePath);
+        var rom = Stem(gamePath);
         if (string.IsNullOrEmpty(directory) || string.IsNullOrEmpty(rom)) return new();
         var roots = new List<string> { directory };
         // Nested ROMs can use the system's images directory too.
@@ -30,23 +41,27 @@ public static class RomVisualLookup
                 if (!roots.Contains(dir.FullName, StringComparer.OrdinalIgnoreCase)) roots.Add(dir.FullName);
                 break;
             }
+        var names = IsPackage(gamePath) ? new[] { rom, Path.GetFileName(gamePath) } : new[] { rom };
         string? Get(string kind, IEnumerable<string> extensions)
-            => (from root in roots
+            => (from name in names
+                from root in roots
                 from ext in extensions
-                let candidate = Path.Combine(root, "images", rom + "-" + kind + ext)
+                let candidate = Path.Combine(root, "images", name + "-" + kind + ext)
                 where File.Exists(candidate)
                 select candidate).FirstOrDefault();
 
         var conventional = new Visuals(Get("marquee", ImageExt), Get("wheel", ImageExt),
             Get("logo", ImageExt), Get("dmd", AnimationExt), Get("dmd", ImageExt.Where(ext => ext != ".gif")));
-        if (conventional.Marquee != null || conventional.Wheel != null || conventional.Logo != null ||
-            conventional.Animation != null || conventional.Still != null) return conventional;
+        if (conventional.Marquee != null || (!IsPackage(gamePath) && (conventional.Wheel != null || conventional.Logo != null ||
+            conventional.Animation != null || conventional.Still != null))) return conventional;
 
         // Only parse an actual gamelist if the cheap direct file probes missed.
         foreach (var root in roots)
         {
             var entry = FindInGamelist(root, gamePath);
-            if (entry != null) return entry;
+            if (entry != null) return new(conventional.Marquee ?? entry.Marquee,
+                conventional.Wheel ?? entry.Wheel, conventional.Logo ?? entry.Logo,
+                conventional.Animation ?? entry.Animation, conventional.Still ?? entry.Still);
         }
         return conventional;
     }
@@ -82,7 +97,7 @@ public static class RomVisualLookup
                             ? path : null;
                     }
                     var dmd = FullPath(root, Value("dmd"));
-                    entries[romPath] = new(Image("marquee"), Image("wheel"), Image("logo"),
+                    entries[Path.TrimEndingDirectorySeparator(romPath)] = new(Image("marquee"), Image("wheel"), Image("logo"),
                         dmd != null && AnimationExt.Contains(Path.GetExtension(dmd), StringComparer.OrdinalIgnoreCase) ? dmd : null,
                         Image("dmd") is { } still && !still.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) ? still : null);
                 }

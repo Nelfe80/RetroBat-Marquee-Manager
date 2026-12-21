@@ -24,6 +24,7 @@ namespace RetroBatMarqueeManager.Infrastructure.UI
     {
         private readonly ILogger _logger;
         private readonly int _targetScreen;
+        internal string? TargetDevice { get; set; }
         private readonly Core.Interfaces.TargetBounds? _bounds;
 
         // UI Layers
@@ -275,7 +276,12 @@ namespace RetroBatMarqueeManager.Infrastructure.UI
                 ScopeLayer(_effectsHost, "effects.engine");
                 ScopeBuiltInOverlays();
                 var active = !releaseScreen && (_surface?.ActiveIn(scene) ?? true);
-                if (active && !IsVisible) Show();
+                if (active && !IsVisible)
+                {
+                    if (CurrentIndex(System.Windows.Forms.Screen.AllScreens) < 0) return;
+                    Show();
+                    PositionWindow();
+                }
                 else if (!active && IsVisible) Hide();
             }
             if (Dispatcher.CheckAccess()) Apply();
@@ -524,7 +530,6 @@ namespace RetroBatMarqueeManager.Infrastructure.UI
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_NOACTIVATE = 0x08000000;
 
-        private const uint SWP_SHOWWINDOW = 0x0040;
         private const uint SWP_NOACTIVATE = 0x0010;
         private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
         private static readonly Lazy<System.Drawing.Text.PrivateFontCollection?> SpeedrunFontCollection = new(LoadSpeedrunFontCollection);
@@ -576,6 +581,23 @@ namespace RetroBatMarqueeManager.Infrastructure.UI
             };
             this.Closed += (_, _) => StopShake(); // never leave a Rendering handler behind
             this.SourceInitialized += OnSourceInitialized;
+            // Windows can relocate a topmost HWND *after* the display event
+            // when an emulator enters exclusive fullscreen or changes DPI.
+            var settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            settle.Tick += (_, _) =>
+            {
+                settle.Stop();
+                if (IsVisible) PositionWindow();
+            };
+            void CheckPlacement()
+            {
+                if (_placing || !IsVisible) return;
+                settle.Stop();
+                settle.Start();
+            }
+            LocationChanged += (_, _) => CheckPlacement();
+            DpiChanged += (_, _) => CheckPlacement();
+            Closed += (_, _) => settle.Stop();
             // Touch is promoted to mouse events by WPF, so a single handler covers
             // both a finger tap and a mouse click (useful to test without a touchscreen).
             this.PreviewMouseLeftButtonUp += OnSurfaceTapped;
@@ -821,8 +843,8 @@ namespace RetroBatMarqueeManager.Infrastructure.UI
 
         private void OnSourceInitialized(object? sender, EventArgs e)
         {
-            PositionWindow();
             ApplyNeverActivate();
+            PositionWindow();
         }
 
         /// <summary>
@@ -834,7 +856,7 @@ namespace RetroBatMarqueeManager.Infrastructure.UI
         /// window still receives them) and drops the activation, which is exactly what a
         /// display surface wants: it is looked at and touched, never worked in.
         ///
-        /// Only applied where taps are wired: nothing changes for the other surfaces.
+        /// Display windows must also stay passive during emulator resolution changes.
         /// </summary>
         private void ApplyNeverActivate()
         {
@@ -853,18 +875,26 @@ namespace RetroBatMarqueeManager.Infrastructure.UI
         }
 
         /// <summary>Set before Show() for the surfaces wired to taps.</summary>
-        public bool NeverActivate { get; set; }
+        public bool NeverActivate { get; set; } = true;
 
         /// <summary>WPF thread. Puts the window back where its screen is now: called
         /// when Windows reports a change of screens (one plugged in, moved, resized).</summary>
         public void Reposition() => PositionWindow();
 
+        private int CurrentIndex(System.Windows.Forms.Screen[] screens)
+            => MarqueeManager.Compositions.Core.Policy.ScreenBinding.Resolve(_targetScreen, TargetDevice,
+                screens.Select(s => s.DeviceName).ToArray());
+
+        private bool _placing;
+
         private void PositionWindow()
         {
+            if (_placing) return;
+            _placing = true;
             try
             {
                 var screens = System.Windows.Forms.Screen.AllScreens;
-                int screenIndex = _targetScreen;
+                int screenIndex = CurrentIndex(screens);
                 if (screenIndex < 0 || screenIndex >= screens.Length)
                 {
                     // an invalid target is IGNORED, never silently redirected to
@@ -894,21 +924,23 @@ namespace RetroBatMarqueeManager.Infrastructure.UI
                 _windowPixelWidth = width; // physical px, read by the background decode
 
                 var helper = new System.Windows.Interop.WindowInteropHelper(this);
-                SetWindowPos(
+                if (!SetWindowPos(
                     helper.Handle,
                     HWND_TOPMOST,
                     left,
                     top,
                     width,
                     height,
-                    // placed and shown, never activated: SetWindowPos activates by default
-                    SWP_SHOWWINDOW | SWP_NOACTIVATE
-                );
+                    // WPF owns visibility, including backglass releases. Never activate.
+                    SWP_NOACTIVATE
+                ))
+                    _logger.LogWarning("SetWindowPos failed for {Device}, Win32 {Error}", screen.DeviceName, Marshal.GetLastWin32Error());
             }
             catch (Exception ex)
             {
                 _logger.LogError($"[WPF Player] PositionWindow error: {ex.Message}");
             }
+            finally { _placing = false; }
         }
 
         // --- PUBLIC CONTROL INTERFACE (Thread-safe) ---
