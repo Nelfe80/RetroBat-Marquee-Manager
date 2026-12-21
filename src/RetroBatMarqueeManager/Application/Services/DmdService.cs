@@ -387,12 +387,7 @@ public sealed class DmdService : IDmdService
 
     public Task ShowNotificationAsync(string owner, string title, string detail, string? badgePath, int durationMs, int priority, CancellationToken cancellationToken = default)
     {
-        lock (_nativeRenderSync) return RenderCurrent(cancellationToken, inlineMedia);
-    }
-
-    private Task RenderCurrent(CancellationToken cancellationToken, bool inlineMedia)
-    {
-        if (!_config.DmdEnabled || _stopped || _resuming || _externalControl || cancellationToken.IsCancellationRequested) return Task.CompletedTask;
+        if (!_config.DmdEnabled || _stopped || _attractActive || _resuming || _externalControl || cancellationToken.IsCancellationRequested) return Task.CompletedTask;
         return _notifications.Writer.WriteAsync(new Notification(owner, title, detail, badgePath, Math.Max(250, durationMs), priority), cancellationToken).AsTask();
     }
 
@@ -582,19 +577,19 @@ public sealed class DmdService : IDmdService
                 {
                     lock (_nativeRenderSync)
                     {
-                    if (_stopped || _externalControl || _attractActive || _resuming) continue;
-                    StopOwnedPlayback();
-                    string? background;
-                    string[] statusBadges;
-                    lock (_sync)
-                    {
-                        _notificationActive = true;
-                        _displayedMediaKey = null;
-                        background = _textBackgroundMedia;
-                        statusBadges = _statusBadges.ToArray();
-                    }
-                    if (_nativeOpen)
-                        RenderPixels(_renderer.RenderText(item.Title, item.Detail, item.BadgePath, _config.DmdWidth, _config.DmdHeight, background, statusBadges));
+                        if (_stopped || _externalControl || _attractActive || _resuming) continue;
+                        StopOwnedPlayback();
+                        string? background;
+                        string[] statusBadges;
+                        lock (_sync)
+                        {
+                            _notificationActive = true;
+                            _displayedMediaKey = null;
+                            background = _textBackgroundMedia;
+                            statusBadges = _statusBadges.ToArray();
+                        }
+                        if (_nativeOpen)
+                            RenderPixels(_renderer.RenderText(item.Title, item.Detail, item.BadgePath, _config.DmdWidth, _config.DmdHeight, background, statusBadges));
                     }
                     await Task.Delay(item.DurationMs, cancellationToken);
                 }
@@ -640,7 +635,22 @@ public sealed class DmdService : IDmdService
 
     private Task RenderTopAsync(CancellationToken cancellationToken, bool inlineMedia = false)
     {
-        if (!_config.DmdEnabled || _externalControl || cancellationToken.IsCancellationRequested) return Task.CompletedTask;
+        if (!inlineMedia && _config.DmdAsyncMediaPipeline)
+        {
+            if (!Monitor.TryEnter(_nativeRenderSync))
+            {
+                SignalMediaPipeline();
+                return Task.CompletedTask;
+            }
+            try { return RenderCurrent(cancellationToken, false); }
+            finally { Monitor.Exit(_nativeRenderSync); }
+        }
+        lock (_nativeRenderSync) return RenderCurrent(cancellationToken, inlineMedia);
+    }
+
+    private Task RenderCurrent(CancellationToken cancellationToken, bool inlineMedia)
+    {
+        if (!_config.DmdEnabled || _stopped || _resuming || _externalControl || cancellationToken.IsCancellationRequested) return Task.CompletedTask;
         PersistentContent? content;
         string? media;
         string? fallbackLabel;

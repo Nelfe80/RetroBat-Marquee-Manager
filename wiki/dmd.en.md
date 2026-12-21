@@ -79,3 +79,10 @@ marquee, wheel or logo, including conventional ES filenames and local gamelist.x
 With no usable game visual, the physical DMD shows the selected game's name.
 The Diagnostics page also reports explicitly disabled APIExpose settings and
 DMD generation profiles that differ from the panel resolution.
+
+## Screensaver (2.10.3)
+
+Install ES scripts via the installer or install-es-start-hook.bat. Enable attract mode in Physical DMD, save and restart MarqueeManager. Disabled by default. No APIExpose upgrade required.
+
+- Native keeps USB open for GIF, PNG and JPG. Put files directly in `media\dmd\attract` or select a folder. Shuffle or sort by name, 1–3600 seconds per item. An empty folder keeps navigation visible. Disable any previous player and scripts that terminate MarqueeManager.
+- External releases the panel. Wait asynchronously with a timeout for `emulationstation\.emulationstation\scripts\MarqueeManager.attract.ready` before starting your own player. Stop it and release the port when the marker disappears. Leave MarqueeManager running. Reopening USB may show the hardware logo.

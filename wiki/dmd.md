@@ -80,3 +80,12 @@ dédié n'existe, son marquee, wheel ou logo est recherché, y compris les noms
 conventionnels et les médias référencés dans gamelist.xml, dans `roms\<système>\images`. À défaut, le nom sélectionné s'affiche
 en texte sur le DMD physique. L'assistant Diagnostic signale aussi les réglages
 APIExpose explicitement désactivés dans ES et un profil DMD différent du panneau.
+
+## Économiseur d’écran (2.10.3)
+
+Installez les scripts ES avec le Setup ou install-es-start-hook.bat. Dans **DMD physique**, activez le mode attract, enregistrez puis redémarrez MarqueeManager. Par défaut, il est désactivé. APIExpose peut rester en place.
+
+- **Natif** garde le port ouvert pour les GIF et images PNG/JPG. Placez les fichiers directement dans `media\dmd\attract` ou choisissez un dossier dédié. Ordre aléatoire ou alphabétique, 1 à 3600 secondes par fichier. Un dossier vide laisse la navigation affichée. Désactivez votre ancien lecteur et ses scripts d’arrêt de MarqueeManager.
+- **Externe** libère le panneau sans fermer MarqueeManager. Votre script doit lancer le lecteur en arrière-plan après apparition de `emulationstation\.emulationstation\scripts\MarqueeManager.attract.ready` (attente limitée et asynchrone pour ne pas bloquer ES). À la disparition de ce témoin, arrêtez votre lecteur et libérez le port. Le logo matériel peut réapparaître à la réouverture.
+
+Les scripts screensaver-start et screensaver-stop gèrent le fichier MarqueeManager.attract. Ne modifiez pas les scripts APIExpose. Les anciens GIF restent dans leur dossier d’origine.
