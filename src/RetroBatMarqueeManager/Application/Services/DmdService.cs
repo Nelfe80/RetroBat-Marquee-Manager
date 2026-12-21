@@ -328,7 +328,7 @@ public sealed class DmdService : IDmdService
     {
         lock (_sync)
         {
-            if (_attractActive || (!_inGame && _request != null && File.Exists(_request))) return Task.CompletedTask;
+            if (!_inGame && _request != null && File.Exists(_request)) return Task.CompletedTask;
             _baseMedia = !string.IsNullOrWhiteSpace(path) && File.Exists(path) ? path : null;
             _baseFallbackLabel = fallbackLabel ?? "";
             _textBackgroundMedia = !string.IsNullOrWhiteSpace(textBackgroundPath) && File.Exists(textBackgroundPath)
@@ -414,7 +414,8 @@ public sealed class DmdService : IDmdService
         });
     }
 
-    private bool _pinball;
+    private volatile bool _pinball;
+    private bool _externalAttractSession;
     private volatile bool _inGame;
     private volatile bool _attractActive;
     private string? _slide;
@@ -518,7 +519,9 @@ public sealed class DmdService : IDmdService
 
     private void UpdateOwnership()
     {
-        bool active = DmdAttract.ReleasePanel(_pinball, _attractActive && _slide == null);
+        bool externalAttract = _attractActive && _slide == null;
+        if (externalAttract) _externalAttractSession = true;
+        bool active = DmdAttract.ReleasePanel(_pinball, externalAttract);
         if (_stopped || _externalControl == active) return;
         _externalControl = active;
         int version = ++_ownershipVersion;
@@ -536,21 +539,30 @@ public sealed class DmdService : IDmdService
             }
             return;
         }
-        _ = ResumePrivateDmdAsync(version, _lifetime.Token);
+        bool fromAttract = _externalAttractSession;
+        _externalAttractSession = false;
+        _ = ResumePrivateDmdAsync(version, fromAttract, _lifetime.Token);
     }
 
-    private async Task ResumePrivateDmdAsync(int version, CancellationToken token)
+    private async Task ResumePrivateDmdAsync(int version, bool fromAttract, CancellationToken token)
     {
         try
         {
             // Let the external reader close COM. Never reset a panel another process may still own.
-            foreach (int delay in new[] { 250, 500, 1000, 2000, 3000 })
+            var delays = fromAttract ? new[] { 250, 500, 1000, 2000, 3000 } : new[] { 2000, 3000 };
+            foreach (int delay in delays)
             {
                 await Task.Delay(delay, token);
                 lock (_nativeRenderSync)
                 {
                     if (version != _ownershipVersion || _stopped || _externalControl) return;
-                    if (_wrapper.IsLoaded && !_nativeOpen && _wrapper.Open() < 0) continue;
+                    if (_wrapper.IsLoaded && !_nativeOpen && _wrapper.Open() < 0)
+                    {
+                        // Retain the original pinball recovery sequence.
+                        if (!fromAttract && delay == 2000)
+                            _wrapper.HwReset(string.IsNullOrWhiteSpace(_config.ZeDmdPort) ? null : _config.ZeDmdPort);
+                        continue;
+                    }
                     _nativeOpen = _wrapper.IsLoaded;
                     _resuming = false;
                     _ = RenderTopAsync(token);
@@ -961,6 +973,11 @@ public sealed class DmdService : IDmdService
     {
         if (_stopped) return;
         _stopped = true;
+        if (_request != null)
+        {
+            try { File.Delete(_request + ".ready"); }
+            catch (Exception ex) { _logger.LogDebug(ex, "Unable to clear external DMD marker"); }
+        }
         _lifetime.Cancel();
         StopOwnedPlayback(reopenNative: false);
         ClearPhysicalDmd();
